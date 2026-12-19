@@ -98,6 +98,22 @@ describe('validatePayload partial mode', () => {
 });
 
 describe('validatePayload field rules', () => {
+  it('rejects runtime values that do not match number and string fields', () => {
+    const fields = defineStruct('typed_values', {
+      count: { type: 'number' },
+      label: { type: 'string' },
+    });
+
+    expect(validatePayload(fields.fields, { count: true, label: 12 }).map((error) => error.field)).toEqual([
+      'count',
+      'label',
+    ]);
+    expect(validatePayload(fields.fields, { count: '', label: [] }).map((error) => error.field)).toEqual([
+      'count',
+      'label',
+    ]);
+  });
+
   it('rejects an out-of-enum value', () => {
     const errors = validatePayload(fields, { email: 'a@b.co', role: 'z' }, {
       skipAutoIncrement: true,

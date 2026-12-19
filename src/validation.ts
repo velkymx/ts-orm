@@ -148,8 +148,12 @@ export function validatePayload(
       continue;
     }
 
-    if (def.type === 'number' && Number.isNaN(Number(value))) {
+    if (def.type === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) {
       errors.push({ field: name, message: `${name} must be a number` });
+    }
+
+    if (def.type === 'string' && typeof value !== 'string') {
+      errors.push({ field: name, message: `${name} must be a string` });
     }
 
     if (def.type === 'decimal' && !isExactDecimal(value)) {
