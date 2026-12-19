@@ -186,6 +186,31 @@ describe('lifecycle dispatcher (issue 79)', () => {
     await driver.close();
   });
 
+  it('runs nested SQLite afterCommit callbacks only after the outer commit', async () => {
+    const driver = await setup();
+    const ran: string[] = [];
+
+    await expect(
+      transaction(driver, async () => {
+        await transaction(driver, async (inner) => {
+          await afterCommit(inner, async () => void ran.push('rolled-back-inner'));
+        });
+        throw new Error('outer rollback');
+      }),
+    ).rejects.toThrow('outer rollback');
+    expect(ran).toEqual([]);
+
+    await transaction(driver, async (outer) => {
+      await afterCommit(outer, async () => void ran.push('outer'));
+      await transaction(driver, async (inner) => {
+        await afterCommit(inner, async () => void ran.push('inner'));
+      });
+      expect(ran).toEqual([]);
+    });
+    expect(ran).toEqual(['outer', 'inner']);
+    await driver.close();
+  });
+
   it('a veto inside a caller transaction leaves it open and usable', async () => {
     const driver = await setup();
     class M extends defineModel(driver, User) {
