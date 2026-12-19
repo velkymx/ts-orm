@@ -125,6 +125,14 @@ describe('create table (issue 24)', () => {
     ).toThrow(/onDelete/);
     expect(() => buildCreateTable(mysql, 't', {})).toThrow(/column/);
   });
+
+  it('rejects invalid runtime column lengths before rendering DDL', () => {
+    const invalidLengths: unknown[] = [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '10) INT; DROP TABLE users; --'];
+    for (const length of invalidLengths) {
+      const column = { type: 'string', length } as unknown as ColumnDef;
+      expect(() => buildCreateTable(mysql, 'users', { name: column })).toThrow(/length/i);
+    }
+  });
 });
 
 describe('alter and index (issue 24)', () => {

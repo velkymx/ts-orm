@@ -190,6 +190,12 @@ function defaultSql(dialect: Dialect, column: ColumnDef): string {
 
 /** One full column definition. */
 function columnSql(dialect: Dialect, name: string, column: ColumnDef): string {
+  if (
+    column.length !== undefined &&
+    (!Number.isSafeInteger(column.length) || column.length <= 0)
+  ) {
+    throw new Error('column length must be a positive safe integer');
+  }
   const parts = [safeIdentifier(name, dialect, 'column name'), typeSql(dialect, column)];
   if (column.primaryKey === true) {
     // T-SQL binds IDENTITY to the type, so it precedes every constraint.
