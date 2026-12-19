@@ -198,8 +198,8 @@ export function defineModel<Table extends string, F extends Fields>(
 
     static hydrate<T extends Model>(this: new (data?: Partial<Row>) => T, row: Row): T {
       const instance = new this();
-      const casted = castOut({ ...(row as Record<string, unknown>) }, castsOf(this)) as Row;
-      instance.attributes = { ...casted };
+      const casted = castOut(row as Record<string, unknown>, castsOf(this)) as Row;
+      instance.attributes = casted;
       instance.original = { ...casted };
       return instance;
     }

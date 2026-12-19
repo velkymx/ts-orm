@@ -65,6 +65,22 @@ describe('defineModel (issue 23)', () => {
     await driver.close();
   });
 
+  it('hydrates into independent cast and dirty-tracking snapshots', async () => {
+    const driver = await setup();
+    class User extends defineModel(driver, UserStruct) {
+      static override casts = { age: 'integer' as const };
+    }
+    const source = { id: 1, name: 'ada', age: '30' };
+
+    const user = User.hydrate(source as never);
+    expect(source.age).toBe('30');
+    expect(user.toRow().age).toBe(30);
+    expect(user.isDirty()).toBe(false);
+    user.fill({ age: 31 });
+    expect(user.isDirty('age')).toBe(true);
+    await driver.close();
+  });
+
   it('round-trips fetch, mutate, save with dirty-only writes', async () => {
     const driver = await setup();
     class User extends defineModel(driver, UserStruct) {}
