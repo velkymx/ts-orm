@@ -8,6 +8,7 @@ import type { Dialect } from './dialect.js';
 import { safeIdentifier, escapeLike } from './identifiers.js';
 import type { BuiltStatement } from './crud.js';
 import { guarded } from './crud.js';
+import { isTransaction } from './lifecycle.js';
 import type { BindValue, Driver } from './driver.js';
 import type { Fields, RowOf, ScalarOf, Struct } from './struct.js';
 import { ok, fail, type Result } from './result.js';
@@ -554,6 +555,9 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
   async get(): Promise<Result<SelectedRow<F, S>[]>>;
   async get(): Promise<Result<RowOf<F>[]>> {
     return guarded('query', async () => {
+      if (this.lockMode !== undefined && !isTransaction(this.driver)) {
+        throw new Error('forUpdate requires a transaction connection');
+      }
       const { sql, params } = this.toSQL();
       const rows = await this.driver.query<RowOf<F>>(sql, params);
       return ok(rows, 'Data retrieved');
@@ -627,6 +631,9 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
   ): Promise<Result<Page<RowOf<F>>>>;
   async paginate(page: number, perPage: number): Promise<Result<Page<SelectedRow<F, S>>>>;
   async paginate(page: number, perPage: number): Promise<Result<Page<RowOf<F>>>> {
+    if (this.lockMode !== undefined && !isTransaction(this.driver)) {
+      return fail('forUpdate requires a transaction connection');
+    }
     const safePage = Number.isInteger(page) && page > 0 ? page : 1;
     const safePerPage = Number.isInteger(perPage) ? Math.min(100, Math.max(1, perPage)) : 10;
     const total = await this.count();

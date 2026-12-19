@@ -21,6 +21,33 @@ function fakeDriver(dialect: Dialect): Driver {
 }
 
 describe('forUpdate locking (issue 107)', () => {
+  it('refuses execution outside a transaction connection', async () => {
+    let reads = 0;
+    const base = fakeDriver(mysql);
+    const driver: Driver = {
+      ...base,
+      async query<Row>(): Promise<Row[]> {
+        reads += 1;
+        return [];
+      },
+    };
+
+    const result = await query(driver, User).forUpdate().get();
+    expect(result.success).toBe(false);
+    expect(reads).toBe(0);
+    const page = await query(driver, User).forUpdate().paginate(1, 10);
+    expect(page.success).toBe(false);
+    expect(reads).toBe(0);
+
+    const transactionDriver = Object.assign({ ...driver }, {
+      commit: async () => {},
+      release: async () => {},
+    }) as Driver;
+    const locked = await query(transactionDriver, User).forUpdate().get();
+    expect(locked.success).toBe(true);
+    expect(reads).toBe(1);
+  });
+
   it('emits FOR UPDATE on postgres and mysql by default', () => {
     expect(query(fakeDriver(postgres), User).where('id', 1).forUpdate().toSQL().sql).toBe(
       'SELECT * FROM "users" WHERE "id" = $1 FOR UPDATE',
