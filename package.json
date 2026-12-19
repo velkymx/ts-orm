@@ -1,7 +1,7 @@
 {
   "name": "@velkymx/ts-orm",
   "version": "2.1.0",
-  "description": "A lightweight, type-safe TypeScript ORM built on MySQL2 using self-documenting structs",
+  "description": "A lightweight, type-safe TypeScript ORM for MySQL, PostgreSQL, SQLite, and SQL Server",
   "type": "module",
   "repository": {
     "type": "git",
