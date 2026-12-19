@@ -12,6 +12,33 @@ async function setup(): Promise<Driver> {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 describe('sqlite transaction isolation (issue 115)', () => {
+  it('releases the mutex when transaction startup fails', async () => {
+    const driver = await setup();
+    const begin = driver.beginTransaction;
+    if (!begin) throw new Error('expected beginTransaction');
+    await driver.execute('BEGIN IMMEDIATE', []);
+    await expect(begin()).rejects.toThrow();
+
+    const query = driver.query<{ value: number }>('SELECT 1 AS value', []);
+    const settled = await Promise.race([query.then(() => true), tick().then(() => false)]);
+    expect(settled).toBe(true);
+    await driver.close();
+  });
+
+  it('unlocks and closes the handle when rollback fails', async () => {
+    const driver = await setup();
+    const begin = driver.beginTransaction;
+    if (!begin) throw new Error('expected beginTransaction');
+    const tx = await begin();
+    await tx.execute('COMMIT', []);
+    await expect(tx.rollback()).rejects.toThrow();
+
+    const query = driver.query<{ value: number }>('SELECT 1 AS value', []);
+    const settled = await Promise.race([query.then(() => true), tick().then(() => false)]);
+    expect(settled).toBe(true);
+    await driver.close();
+  });
+
   it('keeps independent writes out of an open transaction', async () => {
     const driver = await setup();
     const begin = driver.beginTransaction;

@@ -23,9 +23,22 @@ export function mapPostgresError(error: unknown): OrmError {
   return new OrmError((code ? CODES[code] : undefined) ?? 'unknown', error);
 }
 
+/** Override PostgreSQL JSON parsers so JSON fields remain serialized text. */
+export function preservePostgresJsonText(base: pg.CustomTypesConfig): pg.CustomTypesConfig {
+  return {
+    getTypeParser(oid, format) {
+      if ((oid === 114 || oid === 3802) && (format === undefined || format === 'text')) {
+        return (value: string) => value;
+      }
+      return base.getTypeParser(oid, format);
+    },
+  };
+}
+
 let pool: pg.Pool | null = null;
 let overrides: Partial<DbConfig> | null = null;
 let pgLib: typeof pg | null = null;
+let jsonTextTypes: pg.CustomTypesConfig | null = null;
 
 /**
  * Load the optional pg peer on first use. Separated from peer() so tests
@@ -45,6 +58,11 @@ function peer(): typeof pg {
     pgLib = loadPgPeer();
   }
   return pgLib;
+}
+
+function getJsonTextTypes(): pg.CustomTypesConfig {
+  if (!jsonTextTypes) jsonTextTypes = preservePostgresJsonText(peer().types);
+  return jsonTextTypes;
 }
 
 /** Supply explicit configuration, overriding the environment. Resets the pool. Reconfigure only when quiescent; the old pool drains in the background with failures logged. */
@@ -84,7 +102,7 @@ export function createPostgresDriver(): Driver {
 
     async query<Row>(text: string, params: readonly BindValue[]): Promise<Row[]> {
       try {
-        const result = await getPool().query(text, params as unknown[]);
+        const result = await getPool().query({ text, values: params as unknown[], types: getJsonTextTypes() });
         return result.rows as Row[];
       } catch (error) {
         throw mapPostgresError(error);
@@ -93,7 +111,7 @@ export function createPostgresDriver(): Driver {
 
     async execute(text: string, params: readonly BindValue[]): Promise<ExecuteResult> {
       try {
-        const result = await getPool().query(text, params as unknown[]);
+        const result = await getPool().query({ text, values: params as unknown[], types: getJsonTextTypes() });
         const affectedRows = result.rowCount ?? 0;
         const firstRow: Record<string, unknown> | undefined = result.rows[0];
         const insertId = firstRow ? (Object.values(firstRow)[0] as number | string) : undefined;
@@ -123,7 +141,7 @@ export function createPostgresDriver(): Driver {
 
         async query<Row>(text: string, params: readonly BindValue[]): Promise<Row[]> {
           try {
-            const result = await client.query(text, params as unknown[]);
+            const result = await client.query({ text, values: params as unknown[], types: getJsonTextTypes() });
             return result.rows as Row[];
           } catch (error) {
             throw mapPostgresError(error);
@@ -132,7 +150,7 @@ export function createPostgresDriver(): Driver {
 
         async execute(text: string, params: readonly BindValue[]): Promise<ExecuteResult> {
           try {
-            const result = await client.query(text, params as unknown[]);
+            const result = await client.query({ text, values: params as unknown[], types: getJsonTextTypes() });
             const affectedRows = result.rowCount ?? 0;
             const firstRow: Record<string, unknown> | undefined = result.rows[0];
             const insertId = firstRow ? (Object.values(firstRow)[0] as number | string) : undefined;

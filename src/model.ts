@@ -198,8 +198,8 @@ export function defineModel<Table extends string, F extends Fields>(
 
     static hydrate<T extends Model>(this: new (data?: Partial<Row>) => T, row: Row): T {
       const instance = new this();
-      const casted = castOut({ ...(row as Record<string, unknown>) }, castsOf(this)) as Row;
-      instance.attributes = { ...casted };
+      const casted = castOut(row as Record<string, unknown>, castsOf(this)) as Row;
+      instance.attributes = casted;
       instance.original = { ...casted };
       return instance;
     }
@@ -317,7 +317,10 @@ export function defineModel<Table extends string, F extends Fields>(
       if (soft === null) {
         let builder = query(target, struct);
         for (const name of Object.keys(stored)) {
-          builder = builder.where(name as keyof F & string, (stored as Record<string, unknown>)[name] as BindValue);
+          builder = builder.where(
+            name as keyof F & string,
+            (stored as Record<string, unknown>)[name] as never,
+          );
         }
         const result = await builder.delete();
         if (!result.success) {

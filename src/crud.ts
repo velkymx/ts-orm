@@ -81,6 +81,20 @@ export interface ReadOptions {
   readonly isNull?: readonly string[];
 }
 
+/** One safe column in a joined read, optionally renamed in the result row. */
+export interface JoinSelection {
+  /** A bare or table-qualified column identifier. */
+  readonly column: string;
+  /** A bare result-column alias. */
+  readonly as?: string;
+}
+
+/** Read options with an explicit projection for joined rows. */
+export interface JoinReadOptions extends ReadOptions {
+  /** Defaults to `*`; specify columns to avoid duplicate names across tables. */
+  readonly select?: readonly JoinSelection[];
+}
+
 /** Coerce to a non-negative integer, or undefined when not usable. */
 function toCount(value: unknown): number | undefined {
   const n = Number(value);
@@ -145,19 +159,49 @@ export interface JoinSpec {
   readonly on: readonly [string, string];
 }
 
+/** Validate the runtime join kind before inserting SQL grammar. */
+function renderJoinType(value: unknown): string {
+  switch (value ?? 'inner') {
+    case 'inner':
+      return 'INNER';
+    case 'left':
+      return 'LEFT';
+    case 'right':
+      return 'RIGHT';
+    default:
+      throw new Error('unsupported join type');
+  }
+}
+
 /** Build a SELECT with joins, main-table-qualified conditions, and order/limit. */
 export function buildSelectWith<Table extends string, F extends Fields>(
   dialect: Dialect,
   struct: Struct<Table, F>,
   joins: readonly JoinSpec[],
   conditions: Record<string, unknown>,
-  options: ReadOptions,
+  options: JoinReadOptions,
 ): BuiltStatement {
   const table = safeIdentifier(struct.table, dialect, 'table name');
+  const selection = options.select;
+  if (selection !== undefined && selection.length === 0) {
+    throw new Error('select requires at least one column');
+  }
+  const projection =
+    selection === undefined
+      ? '*'
+      : selection
+          .map(({ column, as }) => {
+            const target = isQualifiedIdentifier(column)
+              ? safeQualified(column, dialect, 'select column')
+              : safeIdentifier(column, dialect, 'select column');
+            const alias = as === undefined ? '' : ` AS ${safeIdentifier(as, dialect, 'select alias')}`;
+            return `${target}${alias}`;
+          })
+          .join(', ');
 
   const joinClause = joins
     .map((join) => {
-      const type = (join.type ?? 'inner').toUpperCase();
+      const type = renderJoinType(join.type);
       const joinTable = safeIdentifier(join.table, dialect, 'join table name');
       const left = safeQualified(join.on[0], dialect, 'join condition');
       const right = safeQualified(join.on[1], dialect, 'join condition');
@@ -192,7 +236,7 @@ export function buildSelectWith<Table extends string, F extends Fields>(
     orderClause = 'ORDER BY (SELECT NULL)';
   }
 
-  let sql = `SELECT * FROM ${table}`;
+  let sql = `SELECT ${projection} FROM ${table}`;
   if (joinClause) sql += ` ${joinClause}`;
   sql += where;
   if (orderClause) sql += ` ${orderClause}`;
@@ -216,15 +260,15 @@ function orderTarget(column: string, dialect: Dialect): string {
  * Read rows across one or more joins. Unannotated calls return untyped rows;
  * an explicit `Row` generic is a caller assertion, exactly like
  * `driver.query<Row>`, with no runtime check behind it. Over shared column
- * names `SELECT *` keeps the later table's value, so project explicitly
- * when both sides matter.
+ * names in `SELECT *` collide, so pass `options.select` with explicit aliases
+ * when both sides matter. Projection entries accept only validated identifiers.
  */
 export async function readWith<Row = Record<string, unknown>>(
   driver: Driver,
   struct: Struct<string, Fields>,
   joins: readonly JoinSpec[],
   conditions: Record<string, unknown> = {},
-  options: ReadOptions = {},
+  options: JoinReadOptions = {},
 ): Promise<Result<Row[]>> {
   return guarded('read', async () => {
     const { sql, params } = buildSelectWith(driver.dialect, struct, joins, conditions, options);

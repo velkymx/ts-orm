@@ -30,6 +30,20 @@ describe('package shape (issue 32)', () => {
     expect(scripts['prepublishOnly']).toContain('npm test');
   });
 
+  it('keeps database clients optional peers outside runtime dependencies', () => {
+    const dependencies = (pkg['dependencies'] ?? {}) as Record<string, string>;
+    const peers = pkg['peerDependencies'] as Record<string, string>;
+    const optionalPeers = pkg['peerDependenciesMeta'] as Record<string, { optional?: boolean }>;
+    const devDependencies = pkg['devDependencies'] as Record<string, string>;
+
+    expect(dependencies).toEqual({});
+    expect(peers['mysql2']).toBeDefined();
+    expect(optionalPeers['mysql2']?.optional).toBe(true);
+    expect(devDependencies['mysql2']).toBeDefined();
+    expect(devDependencies['uuid']).toBeUndefined();
+    expect(devDependencies['dotenv']).toBeUndefined();
+  });
+
   it('points the bin at the built cli and ships its source', () => {
     const bin = pkg['bin'] as Record<string, string>;
     expect(bin['ts-orm']).toBe('./dist/bin/cli.js');

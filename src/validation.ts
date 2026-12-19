@@ -83,6 +83,19 @@ function isExactInteger(value: unknown): boolean {
   return typeof value === 'string' && /^-?\d+$/.test(value);
 }
 
+/** JSON fields use JSON text so every driver can bind the same scalar form. */
+function isJsonText(value: unknown): value is string {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  try {
+    JSON.parse(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A single payload validation failure, tied to the offending column. */
 export interface ValidationError {
   readonly field: string;
@@ -98,9 +111,9 @@ export interface ValidateOptions {
 
 /**
  * Validate a payload against a struct's fields, returning one error per
- * offending column. Absent non-required fields are skipped; `partial` mode
- * skips absent required fields too so partial updates are not forced to
- * resend every column.
+ * offending column. Absent fields with database defaults are skipped;
+ * `partial` mode skips absent required fields too so partial updates are
+ * not forced to resend every column.
  */
 export function validatePayload(
   fields: Fields,
@@ -125,7 +138,8 @@ export function validatePayload(
       continue;
     }
 
-    if (def.required && (value === undefined || value === null)) {
+    const hasDatabaseDefault = def.default !== undefined && def.default !== null;
+    if (def.required && (value === null || (value === undefined && !hasDatabaseDefault))) {
       errors.push({ field: name, message: `${name} is required` });
       continue;
     }
@@ -134,8 +148,12 @@ export function validatePayload(
       continue;
     }
 
-    if (def.type === 'number' && Number.isNaN(Number(value))) {
+    if (def.type === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) {
       errors.push({ field: name, message: `${name} must be a number` });
+    }
+
+    if (def.type === 'string' && typeof value !== 'string') {
+      errors.push({ field: name, message: `${name} must be a string` });
     }
 
     if (def.type === 'decimal' && !isExactDecimal(value)) {
@@ -144,6 +162,10 @@ export function validatePayload(
 
     if (def.type === 'bigint' && !isExactInteger(value)) {
       errors.push({ field: name, message: `${name} must be an exact integer string` });
+    }
+
+    if (def.type === 'json' && !isJsonText(value)) {
+      errors.push({ field: name, message: `${name} must be valid JSON text` });
     }
 
     if (def.type === 'uuid' && !isValidUUID(value)) {
@@ -197,6 +219,9 @@ export function validateRow<F extends Fields>(fields: F, row: Record<string, unk
     }
     if (def.type === 'bigint' && !isExactInteger(value)) {
       errors.push(`${name} must be an exact integer string`);
+    }
+    if (def.type === 'json' && !isJsonText(value)) {
+      errors.push(`${name} must be valid JSON text`);
     }
     if (def.type === 'string' && typeof value !== 'string') {
       errors.push(`${name} must be a string`);

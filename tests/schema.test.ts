@@ -91,12 +91,47 @@ describe('create table (issue 24)', () => {
     );
   });
 
+  it('renders native JSON columns per dialect', () => {
+    const columns: Record<string, ColumnDef> = { payload: { type: 'json', required: true } };
+    expect(buildCreateTable(mysql, 'events', columns)).toBe(
+      'CREATE TABLE IF NOT EXISTS `events` (`payload` JSON NOT NULL)',
+    );
+    expect(buildCreateTable(postgres, 'events', columns)).toBe(
+      'CREATE TABLE IF NOT EXISTS "events" ("payload" JSONB NOT NULL)',
+    );
+    expect(buildCreateTable(sqlite, 'events', columns)).toBe(
+      'CREATE TABLE IF NOT EXISTS "events" ("payload" TEXT NOT NULL)',
+    );
+    expect(buildCreateTable(mssql, 'events', columns)).toBe(
+      "IF OBJECT_ID(N'events', N'U') IS NULL CREATE TABLE [events] ([payload] NVARCHAR(MAX) NOT NULL)",
+    );
+  });
+
+  it('preserves unsigned widths when folding introspected struct fields', () => {
+    const fields = defineStruct('metrics', {
+      count: { type: 'number', length: 10, unsigned: true },
+      total: { type: 'bigint', length: 20, unsigned: true },
+    });
+    expect(buildCreateTable(mysql, 'metrics', structColumns(fields))).toBe(
+      'CREATE TABLE IF NOT EXISTS `metrics` (`count` INT(10) UNSIGNED, `total` BIGINT(20) UNSIGNED)',
+    );
+  });
+
   it('rejects hostile identifiers and bad rules', () => {
     expect(() => buildCreateTable(mysql, 'x; DROP', POSTS)).toThrow();
+    expect(() => buildCreateTable(mssql, "users' OR 1=1 --", POSTS)).toThrow();
     expect(() =>
       buildCreateTable(mysql, 't', { c: { type: 'number', references: { table: 'a', column: 'b', onDelete: 'WIPE' } } }),
     ).toThrow(/onDelete/);
     expect(() => buildCreateTable(mysql, 't', {})).toThrow(/column/);
+  });
+
+  it('rejects invalid runtime column lengths before rendering DDL', () => {
+    const invalidLengths: unknown[] = [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '10) INT; DROP TABLE users; --'];
+    for (const length of invalidLengths) {
+      const column = { type: 'string', length } as unknown as ColumnDef;
+      expect(() => buildCreateTable(mysql, 'users', { name: column })).toThrow(/length/i);
+    }
   });
 });
 
@@ -122,6 +157,14 @@ describe('alter and index (issue 24)', () => {
     expect(buildDropIndex(mysql, 't', 't_email_index')).toBe('DROP INDEX `t_email_index` ON `t`');
     expect(buildDropIndex(sqlite, 't', 't_email_index')).toBe('DROP INDEX IF EXISTS "t_email_index"');
     expect(buildDropIndex(mssql, 't', 'x')).toBe('DROP INDEX [x] ON [t]');
+  });
+
+  it('creates MySQL FULLTEXT indexes explicitly', () => {
+    expect(buildCreateIndex(mysql, 'articles', ['title', 'body'], { type: 'FULLTEXT', name: 'articles_search' })).toBe(
+      'CREATE FULLTEXT INDEX `articles_search` ON `articles` (`title`, `body`)',
+    );
+    expect(() => buildCreateIndex(postgres, 'articles', ['body'], { type: 'FULLTEXT' })).toThrow(/mysql/);
+    expect(() => buildCreateIndex(mysql, 'articles', ['body'], { type: 'FULLTEXT', unique: true })).toThrow(/unique/);
   });
 
   it('adds foreign keys where engines allow them', () => {

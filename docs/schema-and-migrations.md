@@ -40,10 +40,14 @@ buildDropColumn(driver.dialect, 'posts', 'summary');
 buildCreateIndex(driver.dialect, 'posts', ['title'], { unique: true });
 buildDropIndex(driver.dialect, 'posts', 'posts_title_index');
 
+buildCreateIndex(driver.dialect, 'articles', ['title', 'body'], { type: 'FULLTEXT' });
+
 buildAddForeignKey(driver.dialect, 'comments', 'post_id', { table: 'posts', column: 'id' });
 ```
 
 Column definitions take the same shape as a struct field plus a few DDL-only options (`primaryKey`, `autoIncrement`, `unique`, and `references` with an optional `onDelete`). SQLite cannot add or drop constraints after a table exists, so `buildAddForeignKey` throws for it; define those references inline in `buildCreateTable` instead.
+
+`FULLTEXT` indexes are supported only on MySQL and cannot be unique. JSON fields compile to MySQL `JSON`, PostgreSQL `JSONB`, SQLite `TEXT`, and SQL Server `NVARCHAR(MAX)`. The ORM represents JSON values as serialized strings; the MySQL and PostgreSQL drivers preserve JSON column results as text to match that field type.
 
 ## Write a migration
 
@@ -79,14 +83,14 @@ const again = await migrate(driver, [createPosts]);
 console.log(again.applied);   // [] nothing to do
 ```
 
-A migration whose `up` throws stops the run without being recorded, so the next run retries exactly the remainder. `rollback` reverses the latest batch, newest first, and throws on a name it was not given rather than guessing:
+A migration whose `up` throws stops the run without being recorded. `migrate` and `rollback` serialize through an engine-wide lock and run on one checked-out connection. Transactional engines roll back failed migration work; engines such as MySQL may commit DDL implicitly, so migrations must still be safe to retry. `rollback` reverses the latest batch, newest first, and throws on a name it was not given rather than guessing:
 
 ```ts
 const reverted = await rollback(driver, [createPosts]);
 console.log(reverted.reverted); // ['20240101000000_create_posts']
 ```
 
-DDL is not transactional on every engine, so the runner records each migration after its `up` succeeds and leans on `IF NOT EXISTS` for safe retries rather than wrapping the batch in one transaction.
+The lock prevents concurrent processes from reading the same pending migration set and applying it twice. The runner records each migration after its `up` succeeds; schema builders use guarded creation where supported to make retries safe after engines that implicitly commit DDL.
 
 ## The CLI
 

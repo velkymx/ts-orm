@@ -93,10 +93,35 @@ export function isTransaction(driver: Driver): driver is TxConnection {
   );
 }
 
-const deferred = new WeakMap<TxConnection, Array<() => Promise<void>>>();
-// Keying: each beginTransaction mints a fresh wrapper object, so entries die
-// with the wrapper on release even when the pool reuses the raw connection.
-// Rollback paths never drain; orphaned entries vanish with their key.
+interface DeferredFrame {
+  readonly parent?: TxConnection;
+  readonly queue: Array<() => Promise<void>>;
+}
+
+const deferred = new WeakMap<TxConnection, DeferredFrame>();
+
+function frameFor(tx: TxConnection): DeferredFrame {
+  const existing = deferred.get(tx);
+  if (existing) return existing;
+  const frame: DeferredFrame = { queue: [] };
+  deferred.set(tx, frame);
+  return frame;
+}
+
+/** Track SQLite savepoint transactions so their callbacks wait for the root commit. */
+export function registerTransactionScope(tx: TxConnection, parent?: TxConnection): void {
+  if (parent) {
+    frameFor(parent);
+    deferred.set(tx, { parent, queue: [] });
+  } else {
+    frameFor(tx);
+  }
+}
+
+/** Discard deferred callbacks when a transaction rolls back. */
+export function discardAfterCommit(tx: TxConnection): void {
+  deferred.delete(tx);
+}
 
 /**
  * Schedule fn after the outer commit, or run it now on a plain driver.
@@ -107,19 +132,18 @@ export async function afterCommit(driver: Driver, fn: () => Promise<void>): Prom
     await fn();
     return;
   }
-  const queue = deferred.get(driver);
-  if (queue) {
-    queue.push(fn);
-  } else {
-    deferred.set(driver, [fn]);
-  }
+  frameFor(driver).queue.push(fn);
 }
 
 /** Run queued after-commit work. Failures log through the error route. */
 export async function drainAfterCommit(tx: TxConnection): Promise<void> {
-  const queue = deferred.get(tx) ?? [];
+  const frame = frameFor(tx);
   deferred.delete(tx);
-  for (const fn of queue) {
+  if (frame.parent) {
+    frameFor(frame.parent).queue.push(...frame.queue);
+    return;
+  }
+  for (const fn of frame.queue) {
     try {
       await fn();
     } catch (error) {

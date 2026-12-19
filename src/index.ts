@@ -45,7 +45,7 @@ export {
   validateRow,
 } from './validation.js';
 
-export type { BuiltStatement, ReadOptions, JoinSpec } from './crud.js';
+export type { BuiltStatement, ReadOptions, JoinSpec, JoinSelection, JoinReadOptions } from './crud.js';
 export {
   buildInsert,
   buildSelect,
@@ -77,8 +77,14 @@ export type { HookName, HookContext, HookFn, ModelHooks } from './lifecycle.js';
 export { runHooks, isTransaction, afterCommit, drainAfterCommit, deliver, timestampNow, timestampHooks } from './lifecycle.js';
 export type { CastType, Casts } from './casts.js';
 export { CastError, castIn, castOut, valuesEqual } from './casts.js';
-export type { ShowColumnRow, IntrospectedField } from './introspect.js';
-export { mapColumnToField, generateStructFromTable } from './introspect.js';
+export type {
+  ShowColumnRow,
+  IntrospectedField,
+  IntrospectedIndex,
+  IntrospectedForeignKey,
+  IntrospectedTable,
+} from './introspect.js';
+export { mapColumnToField, generateStructFromTable, generateTableMetadata } from './introspect.js';
 export type { CliDeps } from './cli.js';
 export { runCli } from './cli.js';
 export type { ColumnDef, ReferenceDef } from './schema.js';

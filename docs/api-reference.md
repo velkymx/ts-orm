@@ -18,12 +18,7 @@ Within the public surface there are two tiers. The everyday API is what the guid
 
 ## Versioning and the freeze
 
-The package is on the `2.0.0-dev.x` prerelease line, and the surface is not yet frozen. While on this line:
-
-- Breaking changes to the listed surface are allowed. They land on `develop` and advance the `dev.N` prerelease segment.
-- Additions and behavior fixes also advance `dev.N`; a prerelease draws no minor or patch distinction.
-
-The surface freezes at the `2.0.0` release. From that tag on, the contract is standard semantic versioning against this page:
+The public surface froze at the `2.0.0` release. All later releases follow semantic versioning against this page:
 
 - Removing a listed export, or changing its signature or runtime contract, requires a major bump.
 - Adding a new export requires a minor bump.
@@ -38,6 +33,7 @@ There is no changelog file. The record of what changed in a release is the set o
 One `defineStruct` call declares a table and infers its row, insert, and update types. Never hand-write those types.
 
 - `defineStruct` builds a bound struct from a table name and a field map.
+- Field types include exact string-backed `bigint` and string-backed `json`; MySQL integer signedness can be retained with `unsigned: true`.
 - Types: `Struct`, `Fields`, `FieldDef`, `FieldType`, `ScalarOf`, `RowOf`, `InsertOf`, `UpdateOf`.
 
 ### Drivers and configuration
@@ -61,7 +57,12 @@ CRUD and builder calls return a `Result` discriminated on `success`. Check `succ
 The smallest layer. Each function takes the driver and the struct and returns a `Result`; `findOrFail` throws `NotFoundError` on a miss.
 
 - `create`, `read`, `readOne`, `readWith`, `findOrFail`, `update`, `remove`, `NotFoundError`.
-- Types: `ReadOptions`, `JoinSpec`.
+- Types: `ReadOptions`, `JoinSpec`, `JoinReadOptions`, `JoinSelection`.
+
+`readWith` accepts `options.select` for explicit joined projections. Each entry
+uses `{ column: 'posts.id', as: 'post_id' }`; columns may be bare or qualified,
+and aliases must be bare identifiers. The default remains `SELECT *`, where
+duplicate result names are overwritten by later joined tables.
 
 ### The query builder
 
@@ -121,7 +122,7 @@ Run code around model writes; after-hooks defer to commit inside a transaction.
 
 Build DDL from the same structs and run ordered migrations against a tracking table. This is the supported way to create schema; do not hand-write DDL.
 
-- `structColumns`, `indexName`, `buildCreateTable`, `buildAddColumn`, `buildDropColumn`, `buildCreateIndex`, `buildDropIndex`, `buildAddForeignKey`.
+- `structColumns`, `indexName`, `buildCreateTable`, `buildAddColumn`, `buildDropColumn`, `buildCreateIndex`, `buildDropIndex`, `buildAddForeignKey`. `buildCreateIndex` supports MySQL FULLTEXT indexes with `{ type: 'FULLTEXT' }`.
 - `migrate`, `rollback`, `trackingSql`, `MIGRATIONS_TABLE`.
 - Types: `ColumnDef`, `ReferenceDef`, `Migration`, `MigrateResult`, `RollbackResult`, `TrackingSql`.
 
@@ -154,8 +155,9 @@ Compile a single statement without running it. The builder and CRUD layer call t
 
 ### Introspection
 
-- `mapColumnToField`, `generateStructFromTable` read a live table back into struct fields.
-- Types: `ShowColumnRow`, `IntrospectedField`.
+- `mapColumnToField`, `generateStructFromTable` read columns; `generateTableMetadata` also reads indexes and foreign keys.
+- Types: `ShowColumnRow`, `IntrospectedField`, `IntrospectedIndex`, `IntrospectedForeignKey`, `IntrospectedTable`.
+- MySQL integer display widths are returned as `length`; unsigned integer columns include `unsigned: true`. `BIGINT` fields use `bigint`, whose inferred TypeScript value is an exact digit string. JSON fields use serialized text across drivers; PostgreSQL JSON/JSONB and MySQL JSON results remain text.
 
 ### CLI
 

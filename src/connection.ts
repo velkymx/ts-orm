@@ -4,12 +4,30 @@
  * so scripts and tests can let the process exit cleanly.
  */
 
-import { createPool, type Pool } from 'mysql2/promise';
+import type * as mysql from 'mysql2/promise';
+import { createRequire } from 'node:module';
 import { resolveConfig, type DbConfig } from './config.js';
 import { logError } from './errors.js';
 
-let pool: Pool | null = null;
+let pool: mysql.Pool | null = null;
 let overrides: Partial<DbConfig> | null = null;
+let mysqlLib: typeof mysql | null = null;
+
+/** Load the optional MySQL peer only when a MySQL pool is requested. */
+export function loadMysqlPeer(
+  requirePeer: (id: string) => unknown = createRequire(import.meta.url),
+): typeof mysql {
+  try {
+    return requirePeer('mysql2/promise') as typeof mysql;
+  } catch {
+    throw new Error("MySQL support needs the optional 'mysql2' package: npm install mysql2");
+  }
+}
+
+function peer(): typeof mysql {
+  if (!mysqlLib) mysqlLib = loadMysqlPeer();
+  return mysqlLib;
+}
 
 /**
  * Supply explicit configuration, overriding the environment. Resets any
@@ -27,10 +45,10 @@ export function configure(config: Partial<DbConfig>): void {
 }
 
 /** Return the shared pool, creating it from the resolved config on first call. */
-export function getPool(): Pool {
+export function getPool(): mysql.Pool {
   if (!pool) {
     const cfg = resolveConfig(overrides ?? {});
-    pool = createPool({
+    pool = peer().createPool({
       host: cfg.host,
       user: cfg.user,
       password: cfg.password,
@@ -39,6 +57,8 @@ export function getPool(): Pool {
       // BIGINT and DECIMAL arrive as exact-digit strings, matching pg.
       supportBigNumbers: true,
       bigNumberStrings: true,
+      // Keep JSON columns consistent with the ORM's string-backed field type.
+      jsonStrings: true,
     });
   }
   return pool;

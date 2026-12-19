@@ -24,8 +24,8 @@ what the package exports and promises to keep stable, see the
 - Results, not throws, for operations. CRUD returns a `Result` envelope
   discriminated on `success`; only `findOrFail` (and model equivalents)
   throw `NotFoundError`.
-- Zero-dependency core. Engine clients (`mysql2`, `pg`, `mssql`) sit
-  behind the `Driver` contract; SQLite adds nothing on Node 24+.
+- Zero-dependency core. Engine clients (`mysql2`, `pg`, `mssql`) are
+  optional peers loaded only by their drivers; SQLite adds nothing on Node 24+.
 - Zero-setup default. `createDefaultDriver()` picks the engine from
   `DB_DIALECT` (mysql, postgres, sqlite, mssql; mysql when unset) and
   opens nothing until first use, so import plus env is the whole setup.
@@ -42,9 +42,14 @@ what the package exports and promises to keep stable, see the
   they silently win module resolution.
 - Introspection reads, never owns. `generateStructFromTable` maps a
   live MySQL table to struct fields over the shared driver (no private
-  pool), with `tinyint(1)` alone meaning boolean. The CLI `struct`
+  pool), with `tinyint(1)` alone meaning boolean. `BIGINT` maps to the
+  exact string-backed `bigint` field type. MySQL integer display widths
+  remain in `length`, and unsigned columns include `unsigned: true` in
+  the generated field JSON. The CLI `struct`
   command prints that mapping as JSON; shaping it into `defineStruct`
   stays a caller decision.
+  `generateTableMetadata` adds indexes and grouped foreign keys; MySQL
+  JSON columns map to the string-backed `json` field type.
 
 ## Query execution
 
@@ -79,8 +84,11 @@ Structs carry everything the layers need: column names and field types
 for SQL and hydration, `required` plus `length` plus `enum` for
 validation, `default` for insert behavior (`auto_increment` columns are
 never written, database defaults are omitted so the engine applies
-them). `RowOf`, `InsertOf`, and `UpdateOf` project the metadata into
-read, write, and partial-update shapes. Introspection
+them). An absent database default is `null`; an explicit empty-string
+default remains `''`. Runtime validation and `InsertOf` both allow
+omission when a database default exists. `RowOf`, `InsertOf`, and
+`UpdateOf` project the metadata into read, write, and partial-update
+shapes. Introspection
 (`generateStructFromTable`) reads the same shape back out of a live
 database for scaffolding, and `structColumns` folds it forward into
 schema-builder column definitions.
@@ -133,8 +141,9 @@ Per-engine differences live in exactly four places, all on `Dialect`:
 Connections are pooled per engine and created lazily: the MySQL pool on
 first use with explicit `configure`, Postgres and MSSQL pools inside
 their drivers, SQLite as a single embedded handle. Importing the
-library loads `.env` once (never overriding already set variables), so
-pool settings resolve with no manual dotenv bootstrap. `closePool` and
+library uses Node's built-in environment loader for `.env` (never overriding
+already set variables), so pool settings resolve with no dotenv dependency.
+`closePool` and
 `driver.close` release everything so processes exit cleanly.
 
 Transactions check out a dedicated connection, run `BEGIN`, then commit

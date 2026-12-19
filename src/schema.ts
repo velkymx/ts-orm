@@ -27,6 +27,8 @@ export interface ColumnDef {
   readonly primaryKey?: boolean;
   readonly autoIncrement?: boolean;
   readonly unique?: boolean;
+  /** Preserve MySQL integer signedness when a field was introspected. */
+  readonly unsigned?: boolean;
   /**
    * Allowed values. MySQL enforces ENUM natively; other engines store
    * TEXT (VARCHAR on MSSQL) and rely on app-side validation instead.
@@ -41,6 +43,11 @@ const DELETE_RULES = ['CASCADE', 'SET NULL', 'SET DEFAULT', 'RESTRICT', 'NO ACTI
 /** Single-quote escaping for string literals and enum values. */
 function quoted(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
+}
+
+/** Escape a validated identifier for SQL Server's OBJECT_ID string literal. */
+function mssqlStringLiteral(value: string): string {
+  return `N'${value.replace(/'/g, "''")}'`;
 }
 
 /** Validated delete rule, or empty when absent. */
@@ -76,7 +83,13 @@ function typeSql(dialect: Dialect, column: ColumnDef): string {
   }
   switch (column.type) {
     case 'number':
-      return dialect.name === 'postgres' || dialect.name === 'sqlite' ? 'INTEGER' : 'INT';
+      if (dialect.name === 'postgres' || dialect.name === 'sqlite') {
+        return 'INTEGER';
+      }
+      if (dialect.name === 'mysql') {
+        return `INT${column.length === undefined ? '' : `(${column.length})`}${column.unsigned === true ? ' UNSIGNED' : ''}`;
+      }
+      return 'INT';
     case 'string':
       if (dialect.name === 'sqlite' || column.length === undefined) {
         return 'TEXT';
@@ -115,7 +128,15 @@ function typeSql(dialect: Dialect, column: ColumnDef): string {
       if (dialect.name === 'sqlite') {
         return 'TEXT';
       }
-      return 'BIGINT';
+      return `BIGINT${dialect.name === 'mysql' && column.length !== undefined ? `(${column.length})` : ''}${dialect.name === 'mysql' && column.unsigned === true ? ' UNSIGNED' : ''}`;
+    case 'json':
+      if (dialect.name === 'mysql') {
+        return 'JSON';
+      }
+      if (dialect.name === 'postgres') {
+        return 'JSONB';
+      }
+      return dialect.name === 'mssql' ? 'NVARCHAR(MAX)' : 'TEXT';
     case 'datetime':
       if (dialect.name === 'postgres') {
         return 'TIMESTAMP';
@@ -161,14 +182,24 @@ function defaultSql(dialect: Dialect, column: ColumnDef): string {
   if (typeof value === 'number') {
     return ` DEFAULT ${value}`;
   }
-  if (/^current_timestamp$/i.test(value)) {
-    return ' DEFAULT CURRENT_TIMESTAMP';
+  const timestamp = /^current_timestamp(?:\((\d+)\))?$/i.exec(value);
+  if (timestamp) {
+    const precision = timestamp[1] === undefined ? undefined : Number(timestamp[1]);
+    if (precision === undefined || (Number.isInteger(precision) && precision >= 0 && precision <= 6)) {
+      return ` DEFAULT CURRENT_TIMESTAMP${precision === undefined ? '' : `(${precision})`}`;
+    }
   }
   return ` DEFAULT ${quoted(value)}`;
 }
 
 /** One full column definition. */
 function columnSql(dialect: Dialect, name: string, column: ColumnDef): string {
+  if (
+    column.length !== undefined &&
+    (!Number.isSafeInteger(column.length) || column.length <= 0)
+  ) {
+    throw new Error('column length must be a positive safe integer');
+  }
   const parts = [safeIdentifier(name, dialect, 'column name'), typeSql(dialect, column)];
   if (column.primaryKey === true) {
     // T-SQL binds IDENTITY to the type, so it precedes every constraint.
@@ -226,7 +257,7 @@ export function buildCreateTable(
   const defs = names.map((name) => columnSql(dialect, name, columns[name] as ColumnDef));
   const qualified = safeIdentifier(table, dialect, 'table name');
   if (dialect.name === 'mssql') {
-    return `IF OBJECT_ID(N'${table}', N'U') IS NULL CREATE TABLE ${qualified} (${defs.join(', ')})`;
+    return `IF OBJECT_ID(${mssqlStringLiteral(table)}, N'U') IS NULL CREATE TABLE ${qualified} (${defs.join(', ')})`;
   }
   return `CREATE TABLE IF NOT EXISTS ${qualified} (${defs.join(', ')})`;
 }
@@ -252,15 +283,21 @@ export function buildCreateIndex(
   dialect: Dialect,
   table: string,
   columns: readonly string[],
-  opts: { unique?: boolean; name?: string } = {},
+  opts: { unique?: boolean; name?: string; type?: 'FULLTEXT' } = {},
 ): string {
   if (columns.length === 0) {
     throw new Error('createIndex needs at least one column');
   }
-  const unique = opts.unique === true ? 'UNIQUE ' : '';
+  if (opts.type === 'FULLTEXT' && dialect.name !== 'mysql') {
+    throw new Error('FULLTEXT indexes are supported only by mysql');
+  }
+  if (opts.type === 'FULLTEXT' && opts.unique === true) {
+    throw new Error('FULLTEXT indexes cannot be unique');
+  }
+  const kind = opts.type === 'FULLTEXT' ? 'FULLTEXT ' : opts.unique === true ? 'UNIQUE ' : '';
   const name = opts.name ?? indexName(table, columns);
   const list = columns.map((c) => safeIdentifier(c, dialect, 'column name')).join(', ');
-  return `CREATE ${unique}INDEX ${safeIdentifier(name, dialect, 'index name')} ON ${safeIdentifier(table, dialect, 'table name')} (${list})`;
+  return `CREATE ${kind}INDEX ${safeIdentifier(name, dialect, 'index name')} ON ${safeIdentifier(table, dialect, 'table name')} (${list})`;
 }
 
 /** DROP INDEX in each engine's spelling, IF EXISTS where supported. */
@@ -309,11 +346,12 @@ export function structColumns(struct: Struct<string, Fields>): Record<string, Co
       type: def.type,
       required: def.required ?? false,
       ...(def.length === undefined ? {} : { length: def.length }),
+      ...(def.unsigned === undefined ? {} : { unsigned: def.unsigned }),
       ...(def.enum === undefined ? {} : { enum: [...def.enum] }),
       ...(def.default === 'auto_increment'
         ? { primaryKey: true, autoIncrement: true }
-        : def.default === 'current_timestamp'
-          ? { default: 'CURRENT_TIMESTAMP' }
+        : typeof def.default === 'string' && /^current_timestamp(?:\([0-6]\))?$/i.test(def.default)
+          ? { default: def.default.toUpperCase() }
           : def.default === undefined || def.default === null
             ? {}
             : { default: def.default }),

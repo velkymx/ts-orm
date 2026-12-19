@@ -15,7 +15,8 @@ export type FieldType =
   | 'boolean'
   | 'enum'
   | 'decimal'
-  | 'bigint';
+  | 'bigint'
+  | 'json';
 
 /** One column definition. Options act as inline "struct tags" documenting intent. */
 export interface FieldDef {
@@ -24,6 +25,8 @@ export interface FieldDef {
   readonly length?: number;
   readonly default?: string | null;
   readonly enum?: readonly string[];
+  /** MySQL integer signedness, retained by introspection and schema generation. */
+  readonly unsigned?: boolean;
 }
 
 /** A map of column name to its definition. */

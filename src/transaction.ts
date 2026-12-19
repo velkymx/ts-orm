@@ -8,7 +8,7 @@
 
 import type { Driver, TxConnection } from './driver.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { drainAfterCommit } from './lifecycle.js';
+import { discardAfterCommit, drainAfterCommit, registerTransactionScope } from './lifecycle.js';
 
 /**
  * The transaction enclosing the current execution, if any. Drivers with
@@ -47,16 +47,24 @@ export class TxHandle {
 
   /** Roll back the transaction and mark the handle settled. */
   async rollback(): Promise<void> {
-    await this.tx.rollback();
-    this.settled = true;
+    try {
+      await this.tx.rollback();
+      this.settled = true;
+    } finally {
+      discardAfterCommit(this.tx);
+    }
   }
 
   /** Roll back when unsettled, then always release. Safe to run twice. */
   async [Symbol.asyncDispose](): Promise<void> {
     try {
       if (!this.settled) {
-        await this.tx.rollback();
-        this.settled = true;
+        try {
+          await this.tx.rollback();
+          this.settled = true;
+        } finally {
+          discardAfterCommit(this.tx);
+        }
       }
     } finally {
       await this.tx.release();
@@ -70,7 +78,10 @@ export async function beginTransaction(driver: Driver): Promise<TxHandle> {
   if (!begin) {
     throw new TransactionNotSupportedError();
   }
-  return new TxHandle(await begin());
+  const parent = driver.dialect.name === 'sqlite' ? txScope.getStore() : undefined;
+  const tx = await begin();
+  registerTransactionScope(tx, parent);
+  return new TxHandle(tx);
 }
 
 /**
@@ -89,7 +100,10 @@ export async function transaction<T>(
   if (!begin) {
     throw new TransactionNotSupportedError();
   }
-  await using handle = new TxHandle(await begin());
+  const parent = driver.dialect.name === 'sqlite' ? txScope.getStore() : undefined;
+  const tx = await begin();
+  registerTransactionScope(tx, parent);
+  await using handle = new TxHandle(tx);
   try {
     const result = await txScope.run(handle.tx, () => fn(handle.tx));
     await handle.commit();

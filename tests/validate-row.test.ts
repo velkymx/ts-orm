@@ -51,4 +51,11 @@ describe('validateRow (issue 104)', () => {
     expect(validateRow(money, { amount: 12.5 })).toEqual(['amount must be an exact decimal string']);
     expect(validateRow(money, { amount: '1', seq: 7 })).toEqual(['seq must be an exact integer string']);
   });
+
+  it('validates JSON columns as JSON text', () => {
+    const jsonFields = defineStruct('events', { record: { type: 'json', required: true } }).fields;
+    expect(validateRow(jsonFields, { record: '{"kind":"created"}' })).toEqual([]);
+    expect(validateRow(jsonFields, { record: { kind: 'created' } })).toEqual(['record must be valid JSON text']);
+    expect(validateRow(jsonFields, { record: '{bad json}' })).toEqual(['record must be valid JSON text']);
+  });
 });

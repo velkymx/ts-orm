@@ -8,8 +8,9 @@ import type { Dialect } from './dialect.js';
 import { safeIdentifier, escapeLike } from './identifiers.js';
 import type { BuiltStatement } from './crud.js';
 import { guarded } from './crud.js';
+import { isTransaction } from './lifecycle.js';
 import type { BindValue, Driver } from './driver.js';
-import type { Fields, RowOf, Struct } from './struct.js';
+import type { Fields, RowOf, ScalarOf, Struct } from './struct.js';
 import { ok, fail, type Result } from './result.js';
 
 /** Comparison operators accepted by where and orWhere. */
@@ -36,10 +37,10 @@ export type AggregateFn = 'SUM' | 'AVG' | 'MIN' | 'MAX';
 /** One page of rows plus the totals needed to render pagination. */
 export interface Page<T> {
   readonly data: readonly T[];
-  readonly total: number;
+  readonly total: number | string;
   readonly page: number;
   readonly perPage: number;
-  readonly lastPage: number;
+  readonly lastPage: number | string;
 }
 
 /** Row shape after select(): the picked columns of the struct row. */
@@ -57,6 +58,8 @@ type ConditionNode =
   | { readonly kind: 'group'; readonly boolean: BooleanOp; readonly children: readonly ConditionNode[] }
   | { readonly kind: 'tautology'; readonly boolean: BooleanOp; readonly value: boolean };
 
+type ColumnValue<F extends Fields, K extends keyof F> = ScalarOf<F[K]>;
+
 /** Nested group callback, receives a fresh sub builder for parenthesized conditions. */
 export type GroupFn<Table extends string, F extends Fields> = (
   sub: QueryBuilder<Table, F>,
@@ -66,6 +69,53 @@ export type GroupFn<Table extends string, F extends Fields> = (
 function toCount(value: unknown): number | undefined {
   const n = Number(value);
   return Number.isInteger(n) && n >= 0 ? n : undefined;
+}
+
+/** Keep exact integer strings when they exceed JavaScript's safe range. */
+function exactInteger(value: unknown): number | string {
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error('database count is not a safe integer');
+    return value;
+  }
+  if (typeof value !== 'string' && typeof value !== 'bigint') {
+    throw new Error('database count is not an integer');
+  }
+  const text = String(value);
+  if (!/^\d+$/.test(text)) throw new Error('database count is not an integer');
+  const integer = BigInt(text);
+  return integer <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(integer) : integer.toString();
+}
+
+/** Preserve exact numeric strings while retaining ordinary driver numbers. */
+function exactNumeric(value: unknown): number | string {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))) {
+      throw new Error('database aggregate cannot be represented safely');
+    }
+    return value;
+  }
+  if (typeof value === 'bigint') {
+    return value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER)
+      ? Number(value)
+      : value.toString();
+  }
+  if (typeof value !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) {
+    throw new Error('database aggregate is not numeric');
+  }
+  if (!/[.e]/i.test(value)) {
+    const integer = BigInt(value);
+    return integer <= BigInt(Number.MAX_SAFE_INTEGER) && integer >= BigInt(Number.MIN_SAFE_INTEGER)
+      ? Number(integer)
+      : integer.toString();
+  }
+  return value;
+}
+
+/** Calculate page count without rounding an exact large total. */
+function pageCount(total: number | string, perPage: number): number | string {
+  if (typeof total === 'number') return Math.ceil(total / perPage);
+  const count = (BigInt(total) + BigInt(perPage) - 1n) / BigInt(perPage);
+  return count <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(count) : count.toString();
 }
 
 /** Operators allowed to reach SQL. Everything else throws at build time. */
@@ -177,6 +227,33 @@ function compileList(
   return out;
 }
 
+type PredicateState = 'true' | 'false' | 'unknown';
+
+function combinePredicate(left: PredicateState, right: PredicateState, op: BooleanOp): PredicateState {
+  if (op === 'AND') {
+    if (left === 'false' || right === 'false') return 'false';
+    return left === 'true' && right === 'true' ? 'true' : 'unknown';
+  }
+  if (left === 'true' || right === 'true') return 'true';
+  return left === 'false' && right === 'false' ? 'false' : 'unknown';
+}
+
+function nodePredicateState(node: ConditionNode): PredicateState {
+  if (node.kind === 'tautology') return node.value ? 'true' : 'false';
+  if (node.kind === 'group') return listPredicateState(node.children);
+  return 'unknown';
+}
+
+function listPredicateState(nodes: readonly ConditionNode[]): PredicateState {
+  if (nodes.length === 0) return 'true';
+  let state = nodePredicateState(nodes[0]!);
+  for (let i = 1; i < nodes.length; i += 1) {
+    const node = nodes[i]!;
+    state = combinePredicate(state, nodePredicateState(node), node.boolean);
+  }
+  return state;
+}
+
 /**
  * Chainable SELECT builder bound to one struct and driver. Every method
  * returns this for chaining, toSQL compiles without I/O, get/first/count
@@ -220,6 +297,9 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
   }
 
   /** Add an AND condition: equality, operator form, or nested group callback. */
+  where(columnOrFn: GroupFn<Table, F>): this;
+  where<K extends keyof F & string>(column: K, value: ColumnValue<F, K>): this;
+  where<K extends keyof F & string>(column: K, operator: ComparisonOperator, value: ColumnValue<F, K>): this;
   where(
     columnOrFn: (keyof F & string) | GroupFn<Table, F>,
     opOrValue?: ComparisonOperator | BindValue,
@@ -244,6 +324,9 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
   }
 
   /** Add an OR condition: equality, operator form, or nested group callback. */
+  orWhere(columnOrFn: GroupFn<Table, F>): this;
+  orWhere<K extends keyof F & string>(column: K, value: ColumnValue<F, K>): this;
+  orWhere<K extends keyof F & string>(column: K, operator: ComparisonOperator, value: ColumnValue<F, K>): this;
   orWhere(
     columnOrFn: (keyof F & string) | GroupFn<Table, F>,
     opOrValue?: ComparisonOperator | BindValue,
@@ -268,46 +351,46 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
   }
 
   /** AND IN condition, empty list compiles to always false. */
-  whereIn(column: keyof F & string, values: readonly BindValue[]): this {
+  whereIn<K extends keyof F & string>(column: K, values: readonly ColumnValue<F, K>[]): this {
     if (values.length === 0) return this.push({ kind: 'tautology', boolean: 'AND', value: false });
     return this.push({ kind: 'in', boolean: 'AND', column, not: false, values: [...values] });
   }
 
   /** OR IN condition, empty list compiles to always false. */
-  orWhereIn(column: keyof F & string, values: readonly BindValue[]): this {
+  orWhereIn<K extends keyof F & string>(column: K, values: readonly ColumnValue<F, K>[]): this {
     if (values.length === 0) return this.push({ kind: 'tautology', boolean: 'OR', value: false });
     return this.push({ kind: 'in', boolean: 'OR', column, not: false, values: [...values] });
   }
 
   /** AND NOT IN condition, empty list compiles to always true. */
-  whereNotIn(column: keyof F & string, values: readonly BindValue[]): this {
+  whereNotIn<K extends keyof F & string>(column: K, values: readonly ColumnValue<F, K>[]): this {
     if (values.length === 0) return this.push({ kind: 'tautology', boolean: 'AND', value: true });
     return this.push({ kind: 'in', boolean: 'AND', column, not: true, values: [...values] });
   }
 
   /** OR NOT IN condition, empty list compiles to always true. */
-  orWhereNotIn(column: keyof F & string, values: readonly BindValue[]): this {
+  orWhereNotIn<K extends keyof F & string>(column: K, values: readonly ColumnValue<F, K>[]): this {
     if (values.length === 0) return this.push({ kind: 'tautology', boolean: 'OR', value: true });
     return this.push({ kind: 'in', boolean: 'OR', column, not: true, values: [...values] });
   }
 
   /** AND BETWEEN condition with two bound values. */
-  whereBetween(column: keyof F & string, low: BindValue, high: BindValue): this {
+  whereBetween<K extends keyof F & string>(column: K, low: ColumnValue<F, K>, high: ColumnValue<F, K>): this {
     return this.push({ kind: 'between', boolean: 'AND', column, not: false, low, high });
   }
 
   /** OR BETWEEN condition with two bound values. */
-  orWhereBetween(column: keyof F & string, low: BindValue, high: BindValue): this {
+  orWhereBetween<K extends keyof F & string>(column: K, low: ColumnValue<F, K>, high: ColumnValue<F, K>): this {
     return this.push({ kind: 'between', boolean: 'OR', column, not: false, low, high });
   }
 
   /** AND NOT BETWEEN condition with two bound values. */
-  whereNotBetween(column: keyof F & string, low: BindValue, high: BindValue): this {
+  whereNotBetween<K extends keyof F & string>(column: K, low: ColumnValue<F, K>, high: ColumnValue<F, K>): this {
     return this.push({ kind: 'between', boolean: 'AND', column, not: true, low, high });
   }
 
   /** OR NOT BETWEEN condition with two bound values. */
-  orWhereNotBetween(column: keyof F & string, low: BindValue, high: BindValue): this {
+  orWhereNotBetween<K extends keyof F & string>(column: K, low: ColumnValue<F, K>, high: ColumnValue<F, K>): this {
     return this.push({ kind: 'between', boolean: 'OR', column, not: true, low, high });
   }
 
@@ -374,8 +457,9 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
    * Mutates like every other chain method; narrowing follows the type.
    */
   select<S2 extends keyof F & string>(...columns: S2[]): QueryBuilder<Table, F, S2> {
-    this.selected = [...columns] as string[];
-    return this as unknown as QueryBuilder<Table, F, S2>;
+    const copy = this.clone();
+    copy.selected = [...columns] as string[];
+    return copy as unknown as QueryBuilder<Table, F, S2>;
   }
 
   /** Add ORDER BY, direction defaults to ascending. */
@@ -471,6 +555,9 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
   async get(): Promise<Result<SelectedRow<F, S>[]>>;
   async get(): Promise<Result<RowOf<F>[]>> {
     return guarded('query', async () => {
+      if (this.lockMode !== undefined && !isTransaction(this.driver)) {
+        throw new Error('forUpdate requires a transaction connection');
+      }
       const { sql, params } = this.toSQL();
       const rows = await this.driver.query<RowOf<F>>(sql, params);
       return ok(rows, 'Data retrieved');
@@ -490,18 +577,18 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
   }
 
   /** Execute COUNT over the current filters and return the total. */
-  async count(column: (keyof F & string) | '*' = '*'): Promise<Result<number>> {
+  async count(column: (keyof F & string) | '*' = '*'): Promise<Result<number | string>> {
     return guarded('query', async () => {
       const { sql, params } = this.toCountSQL(column);
       const rows = await this.driver.query<Record<string, unknown>>(sql, params);
       const first = rows[0];
       const value = first ? first['count'] : 0;
-      return ok(Number(value), 'Count retrieved');
+      return ok(exactInteger(value), 'Count retrieved');
     });
   }
 
   /** Run one aggregate and return its value, or null when no rows match. */
-  private async aggregate(fn: AggregateFn, column: keyof F & string): Promise<Result<number | null>> {
+  private async aggregate(fn: AggregateFn, column: keyof F & string): Promise<Result<number | string | null>> {
     return guarded('query', async () => {
       const { sql, params } = this.toAggregateSQL(fn, column);
       const rows = await this.driver.query<Record<string, unknown>>(sql, params);
@@ -509,27 +596,27 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
       if (value === null || value === undefined) {
         return ok(null, `${fn} retrieved`);
       }
-      return ok(Number(value), `${fn} retrieved`);
+      return ok(exactNumeric(value), `${fn} retrieved`);
     });
   }
 
   /** Sum a column over the current filters, or null when no rows match. */
-  async sum(column: keyof F & string): Promise<Result<number | null>> {
+  async sum(column: keyof F & string): Promise<Result<number | string | null>> {
     return this.aggregate('SUM', column);
   }
 
   /** Average a column over the current filters, or null when no rows match. */
-  async avg(column: keyof F & string): Promise<Result<number | null>> {
+  async avg(column: keyof F & string): Promise<Result<number | string | null>> {
     return this.aggregate('AVG', column);
   }
 
   /** Minimum of a column over the current filters, or null when no rows match. */
-  async min(column: keyof F & string): Promise<Result<number | null>> {
+  async min(column: keyof F & string): Promise<Result<number | string | null>> {
     return this.aggregate('MIN', column);
   }
 
   /** Maximum of a column over the current filters, or null when no rows match. */
-  async max(column: keyof F & string): Promise<Result<number | null>> {
+  async max(column: keyof F & string): Promise<Result<number | string | null>> {
     return this.aggregate('MAX', column);
   }
 
@@ -544,6 +631,9 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
   ): Promise<Result<Page<RowOf<F>>>>;
   async paginate(page: number, perPage: number): Promise<Result<Page<SelectedRow<F, S>>>>;
   async paginate(page: number, perPage: number): Promise<Result<Page<RowOf<F>>>> {
+    if (this.lockMode !== undefined && !isTransaction(this.driver)) {
+      return fail('forUpdate requires a transaction connection');
+    }
     const safePage = Number.isInteger(page) && page > 0 ? page : 1;
     const safePerPage = Number.isInteger(perPage) ? Math.min(100, Math.max(1, perPage)) : 10;
     const total = await this.count();
@@ -560,7 +650,7 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
         total: total.data,
         page: safePage,
         perPage: safePerPage,
-        lastPage: Math.ceil(total.data / safePerPage),
+        lastPage: pageCount(total.data, safePerPage),
       },
       'Page retrieved',
     );
@@ -572,6 +662,10 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
     const counter: Counter = { n: 0 };
     const params: BindValue[] = [];
     const table = safeIdentifier(this.struct.table, dialect, 'table name');
+    const hasSoftScope = this.softColumn !== null && !this.includeTrashed;
+    if (!hasSoftScope && listPredicateState(this.nodes) === 'true') {
+      throw new Error('delete requires an effective predicate');
+    }
     const where = this.buildWhere(dialect, counter, params);
     return { sql: `DELETE FROM ${table}${where}`, params };
   }

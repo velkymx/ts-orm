@@ -32,6 +32,27 @@ async function unwrap<T>(promise: Promise<Result<T>>): Promise<T> {
 }
 
 describe('aggregates (issue 25)', () => {
+  it('preserves exact integer aggregate and pagination values beyond safe integer range', async () => {
+    const exact = '900719925474099312345';
+    const driver: Driver = {
+      dialect: postgres,
+      async query<Row>(sql: string): Promise<Row[]> {
+        if (sql.includes('COUNT(')) return [{ count: exact } as Row];
+        if (sql.includes('SUM(')) return [{ sum: exact } as Row];
+        return [];
+      },
+      async execute() { return { affectedRows: 0 }; },
+      async close() {},
+      async [Symbol.asyncDispose]() {},
+    };
+
+    expect(await unwrap(query(driver, Order).count())).toBe(exact);
+    expect(await unwrap(query(driver, Order).sum('total'))).toBe(exact);
+    const page = await query(driver, Order).paginate(1, 10);
+    expect(page.success && page.data.total).toBe(exact);
+    expect(page.success && page.data.lastPage).toBe('90071992547409931235');
+  });
+
   it('compiles SUM/AVG/MIN/MAX over the same filters', () => {
     const b = query(fakeDriver(), Order).where('status', 'paid');
     expect(b.toAggregateSQL('SUM', 'total')).toEqual({

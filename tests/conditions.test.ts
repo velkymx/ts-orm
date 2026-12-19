@@ -76,6 +76,12 @@ describe('qualified orderBy in join reads (issue 68)', () => {
 });
 
 describe('conditional delete (issue 69)', () => {
+  it('refuses deletes without an effective predicate', () => {
+    expect(() => query(fakeDriver(), Post).toDeleteSQL()).toThrow(/predicate/i);
+    expect(() => query(fakeDriver(), Post).whereNotIn('status', []).toDeleteSQL()).toThrow(/predicate/i);
+    expect(query(fakeDriver(), Post).whereIn('status', []).toDeleteSQL().sql).toContain('1 = 0');
+  });
+
   it('compiles DELETE from builder conditions with bound params', () => {
     const b = query(fakeDriver(), Post).where('status', 'draft').where('user_id', 7);
     expect(b.toDeleteSQL()).toEqual({
@@ -101,7 +107,7 @@ describe('conditional delete (issue 69)', () => {
   });
 
   it('rejects bad identifier columns, binds hostile values', () => {
-    expect(() => query(fakeDriver(), Post).where('s; DROP' as never, 1).toDeleteSQL()).toThrow();
+    expect(() => query(fakeDriver(), Post).where('s; DROP' as never, 1 as never).toDeleteSQL()).toThrow();
     const evil = "x' OR '1'='1";
     const b = query(fakeDriver(), Post).where('status', evil);
     expect(b.toDeleteSQL().params).toEqual([evil]);

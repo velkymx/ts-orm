@@ -14,6 +14,7 @@ import type { Dialect } from './dialect.js';
 import { timestampNow } from './lifecycle.js';
 import { safeIdentifier } from './identifiers.js';
 import { buildCreateTable } from './schema.js';
+import { transaction } from './transaction.js';
 
 /** Tracking table holding applied migration names and batches. */
 export const MIGRATIONS_TABLE = 'tsorm_migrations';
@@ -73,6 +74,48 @@ export function trackingSql(dialect: Dialect): TrackingSql {
   };
 }
 
+/** Run migration work on one checked-out connection under an engine-wide lock. */
+async function withMigrationLock<T>(driver: Driver, work: (connection: Driver) => Promise<T>): Promise<T> {
+  return transaction(driver, async (tx) => {
+    let release = async (): Promise<void> => {};
+    if (driver.dialect.name === 'mysql') {
+      const rows = await tx.query<Record<string, unknown>>(
+        "SELECT GET_LOCK(CONCAT(COALESCE(DATABASE(), ''), ':ts-orm:migrations'), 60) AS acquired",
+        [],
+      );
+      release = async () => {
+        await tx.query<Record<string, unknown>>(
+          "SELECT RELEASE_LOCK(CONCAT(COALESCE(DATABASE(), ''), ':ts-orm:migrations')) AS released",
+          [],
+        );
+      };
+      if (Number(rows[0]?.['acquired']) !== 1) throw new Error('could not acquire MySQL migration lock');
+    } else if (driver.dialect.name === 'postgres') {
+      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['ts-orm:migrations']);
+    } else if (driver.dialect.name === 'mssql') {
+      const resource = "CONCAT(DB_NAME(), ':ts-orm:migrations')";
+      const rows = await tx.query<Record<string, unknown>>(
+        `DECLARE @lock_result int; EXEC @lock_result = sys.sp_getapplock @Resource = ${resource}, ` +
+          "@LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = 60000; " +
+          'SELECT @lock_result AS lock_result',
+        [],
+      );
+      if (Number(rows[0]?.['lock_result']) < 0) throw new Error('could not acquire SQL Server migration lock');
+      release = async () => {
+        await tx.query<Record<string, unknown>>(
+          `EXEC sys.sp_releaseapplock @Resource = ${resource}, @LockOwner = 'Session'`,
+          [],
+        );
+      };
+    }
+    try {
+      return await work(tx);
+    } finally {
+      await release();
+    }
+  });
+}
+
 /** Create the tracking table when absent, then read applied names to batches. */
 async function appliedBatches(driver: Driver, sql: TrackingSql): Promise<Map<string, number>> {
   await driver.execute(sql.createTable, []);
@@ -89,7 +132,7 @@ async function appliedBatches(driver: Driver, sql: TrackingSql): Promise<Map<str
  * applied names and their batch. A failing `up` stops the run without
  * recording, so the next run retries exactly the remainder.
  */
-export async function migrate(driver: Driver, migrations: readonly Migration[]): Promise<MigrateResult> {
+async function migrateLocked(driver: Driver, migrations: readonly Migration[]): Promise<MigrateResult> {
   const ordered = [...migrations].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const sql = trackingSql(driver.dialect);
   const applied = await appliedBatches(driver, sql);
@@ -112,6 +155,11 @@ export async function migrate(driver: Driver, migrations: readonly Migration[]):
   return { applied: names, batch };
 }
 
+/** Serialize migration state reads, execution, and tracking writes. */
+export function migrate(driver: Driver, migrations: readonly Migration[]): Promise<MigrateResult> {
+  return withMigrationLock(driver, (connection) => migrateLocked(connection, migrations));
+}
+
 /**
  * Reverse the latest batch (or the given number of batches), newest
  * first. Ordering is by migration name, so timestamp prefixes are the
@@ -119,7 +167,7 @@ export async function migrate(driver: Driver, migrations: readonly Migration[]):
  * reverted name must resolve to a passed definition; unknown names throw
  * instead of guessing.
  */
-export async function rollback(
+async function rollbackLocked(
   driver: Driver,
   migrations: readonly Migration[],
   opts: { batches?: number } = {},
@@ -149,4 +197,13 @@ export async function rollback(
     reverted.push(name);
   }
   return { reverted };
+}
+
+/** Serialize rollback state reads, execution, and tracking deletes. */
+export function rollback(
+  driver: Driver,
+  migrations: readonly Migration[],
+  opts: { batches?: number } = {},
+): Promise<RollbackResult> {
+  return withMigrationLock(driver, (connection) => rollbackLocked(connection, migrations, opts));
 }

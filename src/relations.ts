@@ -10,12 +10,13 @@
 
 import { buildSoftUpdate, primaryKey } from './crud.js';
 import type { BindValue, Driver } from './driver.js';
-import { timestampNow } from './lifecycle.js';
+import { isTransaction, timestampNow } from './lifecycle.js';
 import type { ModelInstance } from './model.js';
 import { query, type QueryBuilder } from './query.js';
 import type { Result } from './result.js';
 import { SOFT_COLUMN, hasSoftColumn, requireSoftColumn } from './soft.js';
 import type { Fields, RowOf, Struct } from './struct.js';
+import { transaction } from './transaction.js';
 
 /** Relation shapes. Source rows go in, target rows come out keyed. */
 export type RelationKind = 'hasOne' | 'hasMany' | 'belongsTo' | 'belongsToMany' | 'morphMany';
@@ -221,6 +222,30 @@ async function batchedIn<T>(keys: readonly BindValue[], run: (chunk: BindValue[]
   return out;
 }
 
+/** Keep multi-statement relation changes atomic, joining an existing tx when present. */
+function atomically<T>(driver: Driver, work: (connection: Driver) => Promise<T>): Promise<T> {
+  return isTransaction(driver) ? work(driver) : transaction(driver, work);
+}
+
+async function deleteIdsInChunks(
+  driver: Driver,
+  struct: Struct<string, Fields>,
+  column: string,
+  ids: readonly BindValue[],
+  extra?: readonly [string, BindValue],
+): Promise<number> {
+  let affected = 0;
+  for (let i = 0; i < ids.length; i += KEY_CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + KEY_CHUNK_SIZE);
+    let builder = query(driver, struct);
+    if (extra) builder = builder.where(extra[0], extra[1] as never);
+    const result = await builder.whereIn(column, chunk as never).delete();
+    if (!result.success) throw new Error(`deleteRelated failed: ${result.errors.join(', ')}`);
+    affected += result.data.affectedRows;
+  }
+  return affected;
+}
+
 /** Options for relation loads. */
 export interface LoadOptions {
   /** Include soft deleted target rows. Defaults to hiding them. */
@@ -269,7 +294,7 @@ export async function load<ST extends string, SF extends Fields, TT extends stri
       const keys = keySet(rows, rel.localKey as string);
       if (keys.length > 0) {
         const children = await batchedIn(keys, async (chunk) =>
-          rowsOf(await scoped(driver, target, opts).whereIn(rel.foreignKey as string, chunk).get(), 'load'),
+          rowsOf(await scoped(driver, target, opts).whereIn(rel.foreignKey as string, chunk as never).get(), 'load'),
         );
         const grouped = new Map<BindValue, Record<string, unknown>[]>();
         for (const key of keys) {
@@ -289,7 +314,7 @@ export async function load<ST extends string, SF extends Fields, TT extends stri
       const keys = keySet(rows, rel.foreignKey as string);
       if (keys.length > 0) {
         const owners = await batchedIn(keys, async (chunk) =>
-          rowsOf(await scoped(driver, rel.target, opts).whereIn(rel.ownerKey, chunk).get(), 'load'),
+          rowsOf(await scoped(driver, rel.target, opts).whereIn(rel.ownerKey, chunk as never).get(), 'load'),
         );
         for (const owner of owners) {
           const key = (owner as Record<string, unknown>)[rel.ownerKey as string] as BindValue;
@@ -307,13 +332,13 @@ export async function load<ST extends string, SF extends Fields, TT extends stri
       const keys = keySet(rows, rel.localKey as string);
       if (keys.length > 0) {
         const links = await batchedIn(keys, async (chunk) =>
-          rowsOf(await query(driver, rel.pivot).whereIn(rel.foreignKey, chunk).get(), 'load pivot'),
+          rowsOf(await query(driver, rel.pivot).whereIn(rel.foreignKey, chunk as never).get(), 'load pivot'),
         );
         const targetKeys = [
           ...new Set(links.map((l) => (l as Record<string, unknown>)[rel.relatedKey as string] as BindValue)),
         ];
         const targets = await batchedIn(targetKeys, async (chunk) =>
-          rowsOf(await scoped(driver, rel.target, opts).whereIn(rel.relatedLocalKey, chunk).get(), 'load targets'),
+          rowsOf(await scoped(driver, rel.target, opts).whereIn(rel.relatedLocalKey, chunk as never).get(), 'load targets'),
         );
         const byTarget = new Map<BindValue, RowOf<TF>>();
         for (const target of targets) {
@@ -339,8 +364,8 @@ export async function load<ST extends string, SF extends Fields, TT extends stri
         const children = await batchedIn(keys, async (chunk) =>
           rowsOf(
             await scoped(driver, rel.target, opts)
-              .where(rel.typeColumn, rel.typeValue)
-              .whereIn(rel.idColumn, chunk)
+              .where(rel.typeColumn, rel.typeValue as never)
+              .whereIn(rel.idColumn, chunk as never)
               .get(),
             'load',
           ),
@@ -372,13 +397,13 @@ export async function loadOne<ST extends string, SF extends Fields, TT extends s
     return null;
   }
   if (rel.kind === 'hasOne') {
-    const result = await scoped(driver, rel.target, opts).where(rel.foreignKey, value).first();
+    const result = await scoped(driver, rel.target, opts).where(rel.foreignKey, value as never).first();
     if (!result.success) {
       throw new Error(`loadOne failed: ${result.errors.join(', ')}`);
     }
     return result.data;
   }
-  const result = await scoped(driver, rel.target, opts).where(rel.ownerKey, value).first();
+  const result = await scoped(driver, rel.target, opts).where(rel.ownerKey, value as never).first();
   if (!result.success) {
     throw new Error(`loadOne failed: ${result.errors.join(', ')}`);
   }
@@ -415,39 +440,21 @@ export async function deleteRelated<
   if (parentIds.length === 0 || mode === 'ignore') {
     return 0;
   }
-  if (mode === 'soft') {
-    return softDeleteRelated(driver, rel, parentIds);
+  if (rel.kind === 'belongsTo') {
+    throw new Error('deleteRelated does not apply to belongsTo: the source owns no rows');
   }
-  switch (rel.kind) {
-    case 'hasOne':
-    case 'hasMany': {
-      const result = await query(driver, rel.target).whereIn(rel.foreignKey, [...parentIds]).delete();
-      if (!result.success) {
-        throw new Error(`deleteRelated failed: ${result.errors.join(', ')}`);
-      }
-      return result.data.affectedRows;
+  return atomically(driver, async (connection) => {
+    if (mode === 'soft') return softDeleteRelated(connection, rel, parentIds);
+    switch (rel.kind) {
+      case 'hasOne':
+      case 'hasMany':
+        return deleteIdsInChunks(connection, rel.target, rel.foreignKey, parentIds);
+      case 'morphMany':
+        return deleteIdsInChunks(connection, rel.target, rel.idColumn, parentIds, [rel.typeColumn, rel.typeValue]);
+      case 'belongsToMany':
+        return deleteIdsInChunks(connection, rel.pivot, rel.foreignKey, parentIds);
     }
-    case 'morphMany': {
-      const result = await query(driver, rel.target)
-        .where(rel.typeColumn, rel.typeValue)
-        .whereIn(rel.idColumn, [...parentIds])
-        .delete();
-      if (!result.success) {
-        throw new Error(`deleteRelated failed: ${result.errors.join(', ')}`);
-      }
-      return result.data.affectedRows;
-    }
-    case 'belongsToMany': {
-      const result = await query(driver, rel.pivot).whereIn(rel.foreignKey, [...parentIds]).delete();
-      if (!result.success) {
-        throw new Error(`deleteRelated failed: ${result.errors.join(', ')}`);
-      }
-      return result.data.affectedRows;
-    }
-    case 'belongsTo': {
-      throw new Error('deleteRelated does not apply to belongsTo: the source owns no rows');
-    }
-  }
+  });
 }
 
 /**
@@ -460,36 +467,38 @@ async function softDeleteRelated<ST extends string, SF extends Fields, TT extend
   rel: Relation<ST, SF, TT, TF>,
   parentIds: readonly BindValue[],
 ): Promise<number> {
-  const ids = [...parentIds];
   switch (rel.kind) {
     case 'hasOne':
     case 'hasMany': {
       const column = requireSoftColumn(rel.target);
-      const { sql, params } = buildSoftUpdate(driver.dialect, rel.target, column, timestampNow(), {}, {
-        column: rel.foreignKey as string,
-        values: ids,
-      });
-      return (await driver.execute(sql, params)).affectedRows;
+      let affected = 0;
+      for (let i = 0; i < parentIds.length; i += KEY_CHUNK_SIZE) {
+        const { sql, params } = buildSoftUpdate(driver.dialect, rel.target, column, timestampNow(), {}, {
+          column: rel.foreignKey as string,
+          values: parentIds.slice(i, i + KEY_CHUNK_SIZE),
+        });
+        affected += (await driver.execute(sql, params)).affectedRows;
+      }
+      return affected;
     }
     case 'morphMany': {
       const column = requireSoftColumn(rel.target);
-      const { sql, params } = buildSoftUpdate(
-        driver.dialect,
-        rel.target,
-        column,
-        timestampNow(),
-        { [rel.typeColumn as string]: rel.typeValue },
-        { column: rel.idColumn as string, values: ids },
-      );
-      return (await driver.execute(sql, params)).affectedRows;
-    }
-    case 'belongsToMany': {
-      const result = await query(driver, rel.pivot).whereIn(rel.foreignKey, ids).delete();
-      if (!result.success) {
-        throw new Error(`deleteRelated failed: ${result.errors.join(', ')}`);
+      let affected = 0;
+      for (let i = 0; i < parentIds.length; i += KEY_CHUNK_SIZE) {
+        const { sql, params } = buildSoftUpdate(
+          driver.dialect,
+          rel.target,
+          column,
+          timestampNow(),
+          { [rel.typeColumn as string]: rel.typeValue },
+          { column: rel.idColumn as string, values: parentIds.slice(i, i + KEY_CHUNK_SIZE) },
+        );
+        affected += (await driver.execute(sql, params)).affectedRows;
       }
-      return result.data.affectedRows;
+      return affected;
     }
+    case 'belongsToMany':
+      return deleteIdsInChunks(driver, rel.pivot, rel.foreignKey, parentIds);
     case 'belongsTo': {
       throw new Error('deleteRelated does not apply to belongsTo: the source owns no rows');
     }

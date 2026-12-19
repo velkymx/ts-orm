@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { defineStruct } from '../src/struct.js';
 import { validatePayload, type ValidationError } from '../src/validation.js';
+import type { InsertOf } from '../src/struct.js';
 
 const fields = defineStruct('accounts', {
   id: { type: 'number', required: true, default: 'auto_increment' },
@@ -37,6 +38,20 @@ describe('validatePayload insert mode (skipAutoIncrement)', () => {
       message: 'email is required',
     });
   });
+
+  it('allows omission when a required field has a database default', () => {
+    const settings = defineStruct('settings', {
+      label: { type: 'string', required: true, default: '' },
+      created_at: { type: 'datetime', required: true, default: 'current_timestamp' },
+      required_value: { type: 'string', required: true },
+    });
+    const validInsert: InsertOf<typeof settings.fields> = { required_value: 'present' };
+
+    expect(validInsert).toEqual({ required_value: 'present' });
+    expect(validatePayload(settings.fields, {}, { skipAutoIncrement: true })).toEqual([
+      { field: 'required_value', message: 'required_value is required' },
+    ]);
+  });
 });
 
 describe('validatePayload exact numerics (issue 181)', () => {
@@ -57,6 +72,16 @@ describe('validatePayload exact numerics (issue 181)', () => {
   });
 });
 
+describe('validatePayload JSON fields', () => {
+  const fields = defineStruct('events', { record: { type: 'json', required: true } }).fields;
+
+  it('accepts JSON text and rejects malformed or non-string values', () => {
+    expect(validatePayload(fields, { record: '{"kind":"created"}' })).toEqual([]);
+    expect(validatePayload(fields, { record: '{bad json}' }).map((error) => error.field)).toEqual(['record']);
+    expect(validatePayload(fields, { record: { kind: 'created' } }).map((error) => error.field)).toEqual(['record']);
+  });
+});
+
 describe('validatePayload partial mode', () => {
   it('skips absent fields so partial updates pass', () => {
     const errors = validatePayload(fields, { email: 'x@y.co' }, { partial: true });
@@ -73,6 +98,22 @@ describe('validatePayload partial mode', () => {
 });
 
 describe('validatePayload field rules', () => {
+  it('rejects runtime values that do not match number and string fields', () => {
+    const fields = defineStruct('typed_values', {
+      count: { type: 'number' },
+      label: { type: 'string' },
+    });
+
+    expect(validatePayload(fields.fields, { count: true, label: 12 }).map((error) => error.field)).toEqual([
+      'count',
+      'label',
+    ]);
+    expect(validatePayload(fields.fields, { count: '', label: [] }).map((error) => error.field)).toEqual([
+      'count',
+      'label',
+    ]);
+  });
+
   it('rejects an out-of-enum value', () => {
     const errors = validatePayload(fields, { email: 'a@b.co', role: 'z' }, {
       skipAutoIncrement: true,

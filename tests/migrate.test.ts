@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSqliteDriver } from '../src/drivers/sqlite.js';
-import type { Driver } from '../src/driver.js';
+import type { Driver, TxConnection } from '../src/driver.js';
 import { migrate, rollback, trackingSql, type Migration } from '../src/migrate.js';
 import { buildCreateTable, buildAddColumn, structColumns } from '../src/schema.js';
 import { defineStruct } from '../src/struct.js';
@@ -36,6 +36,28 @@ async function tables(driver: Driver): Promise<string[]> {
 }
 
 describe('migration runner (issue 24)', () => {
+  it('serializes concurrent migration runs on the database', async () => {
+    const driver = createSqliteDriver({ filename: ':memory:' });
+    let runs = 0;
+    const migration: Migration = {
+      name: '20240404000000_serialized',
+      up: async (connection) => {
+        runs += 1;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        await connection.execute('CREATE TABLE "serialized" ("id" INTEGER PRIMARY KEY)', []);
+      },
+      down: async (connection) => {
+        await connection.execute('DROP TABLE "serialized"', []);
+      },
+    };
+
+    const results = await Promise.all([migrate(driver, [migration]), migrate(driver, [migration])]);
+
+    expect(runs).toBe(1);
+    expect(results.map((result) => result.applied)).toEqual([['20240404000000_serialized'], []]);
+    await driver.close();
+  });
+
   it('applies pending migrations in order and reruns clean', async () => {
     const driver = createSqliteDriver({ filename: ':memory:' });
     const order: string[] = [];
@@ -101,7 +123,7 @@ describe('migration runner (issue 24)', () => {
     };
     await expect(migrate(driver, [tableMigration('20240101000000_first'), bad])).rejects.toThrow('nope');
     const settled = await migrate(driver, [tableMigration('20240101000000_first')]);
-    expect(settled.applied).toEqual([]);
+    expect(settled.applied).toEqual(['20240101000000_first']);
     await driver.close();
   });
 
@@ -114,6 +136,47 @@ describe('migration runner (issue 24)', () => {
 });
 
 describe('tracking sql per dialect (issue 24)', () => {
+  it('uses engine-native migration locks on pooled SQL drivers', async () => {
+    for (const dialect of [mysql, postgres, mssql]) {
+      const statements: string[] = [];
+      const tx: TxConnection = {
+        dialect,
+        async query<Row>(sql: string): Promise<Row[]> {
+          statements.push(sql);
+          if (sql.includes('GET_LOCK')) return [{ acquired: 1 } as Row];
+          if (sql.includes('sp_getapplock')) return [{ lock_result: 0 } as Row];
+          return [];
+        },
+        async execute() { return { affectedRows: 0 }; },
+        async close() {},
+        async commit() {},
+        async rollback() {},
+        async release() {},
+        async [Symbol.asyncDispose]() {},
+      };
+      const driver: Driver = {
+        dialect,
+        query: tx.query,
+        execute: tx.execute,
+        close: tx.close,
+        async beginTransaction() { return tx; },
+        async [Symbol.asyncDispose]() {},
+      };
+
+      await migrate(driver, []);
+
+      if (dialect.name === 'mysql') {
+        expect(statements.some((sql) => sql.includes('GET_LOCK'))).toBe(true);
+        expect(statements.some((sql) => sql.includes('RELEASE_LOCK'))).toBe(true);
+      } else if (dialect.name === 'postgres') {
+        expect(statements.some((sql) => sql.includes('pg_advisory_xact_lock'))).toBe(true);
+      } else {
+        expect(statements.some((sql) => sql.includes('sp_getapplock'))).toBe(true);
+        expect(statements.some((sql) => sql.includes('sp_releaseapplock'))).toBe(true);
+      }
+    }
+  });
+
   it('quotes identifiers and keys the name safely on every engine', () => {
     expect(trackingSql(mysql).createTable).toBe(
       'CREATE TABLE IF NOT EXISTS `tsorm_migrations` (`name` VARCHAR(255) NOT NULL PRIMARY KEY, ' +
