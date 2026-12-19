@@ -74,12 +74,18 @@ function boolLiteral(dialect: Dialect, value: boolean): string {
 function typeSql(dialect: Dialect, column: ColumnDef): string {
   if (column.primaryKey === true && column.autoIncrement === true) {
     if (dialect.name === 'postgres') {
-      return 'SERIAL';
+      return column.type === 'bigint' ? 'BIGSERIAL' : 'SERIAL';
     }
     if (dialect.name === 'sqlite') {
       return 'INTEGER';
     }
-    return 'INT';
+    if (dialect.name === 'mysql') {
+      const base = column.type === 'bigint' ? 'BIGINT' : 'INT';
+      const width = column.length === undefined ? '' : `(${column.length})`;
+      const unsigned = column.unsigned === true ? ' UNSIGNED' : '';
+      return `${base}${width}${unsigned}`;
+    }
+    return column.type === 'bigint' ? 'BIGINT' : 'INT';
   }
   switch (column.type) {
     case 'number':
