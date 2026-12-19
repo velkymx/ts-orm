@@ -18,12 +18,7 @@ Within the public surface there are two tiers. The everyday API is what the guid
 
 ## Versioning and the freeze
 
-The package is on the `2.0.0-dev.x` prerelease line, and the surface is not yet frozen. While on this line:
-
-- Breaking changes to the listed surface are allowed. They land on `develop` and advance the `dev.N` prerelease segment.
-- Additions and behavior fixes also advance `dev.N`; a prerelease draws no minor or patch distinction.
-
-The surface freezes at the `2.0.0` release. From that tag on, the contract is standard semantic versioning against this page:
+The public surface froze at the `2.0.0` release. All later releases follow semantic versioning against this page:
 
 - Removing a listed export, or changing its signature or runtime contract, requires a major bump.
 - Adding a new export requires a minor bump.
