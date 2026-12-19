@@ -36,10 +36,10 @@ export type AggregateFn = 'SUM' | 'AVG' | 'MIN' | 'MAX';
 /** One page of rows plus the totals needed to render pagination. */
 export interface Page<T> {
   readonly data: readonly T[];
-  readonly total: number;
+  readonly total: number | string;
   readonly page: number;
   readonly perPage: number;
-  readonly lastPage: number;
+  readonly lastPage: number | string;
 }
 
 /** Row shape after select(): the picked columns of the struct row. */
@@ -68,6 +68,53 @@ export type GroupFn<Table extends string, F extends Fields> = (
 function toCount(value: unknown): number | undefined {
   const n = Number(value);
   return Number.isInteger(n) && n >= 0 ? n : undefined;
+}
+
+/** Keep exact integer strings when they exceed JavaScript's safe range. */
+function exactInteger(value: unknown): number | string {
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error('database count is not a safe integer');
+    return value;
+  }
+  if (typeof value !== 'string' && typeof value !== 'bigint') {
+    throw new Error('database count is not an integer');
+  }
+  const text = String(value);
+  if (!/^\d+$/.test(text)) throw new Error('database count is not an integer');
+  const integer = BigInt(text);
+  return integer <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(integer) : integer.toString();
+}
+
+/** Preserve exact numeric strings while retaining ordinary driver numbers. */
+function exactNumeric(value: unknown): number | string {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))) {
+      throw new Error('database aggregate cannot be represented safely');
+    }
+    return value;
+  }
+  if (typeof value === 'bigint') {
+    return value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER)
+      ? Number(value)
+      : value.toString();
+  }
+  if (typeof value !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) {
+    throw new Error('database aggregate is not numeric');
+  }
+  if (!/[.e]/i.test(value)) {
+    const integer = BigInt(value);
+    return integer <= BigInt(Number.MAX_SAFE_INTEGER) && integer >= BigInt(Number.MIN_SAFE_INTEGER)
+      ? Number(integer)
+      : integer.toString();
+  }
+  return value;
+}
+
+/** Calculate page count without rounding an exact large total. */
+function pageCount(total: number | string, perPage: number): number | string {
+  if (typeof total === 'number') return Math.ceil(total / perPage);
+  const count = (BigInt(total) + BigInt(perPage) - 1n) / BigInt(perPage);
+  return count <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(count) : count.toString();
 }
 
 /** Operators allowed to reach SQL. Everything else throws at build time. */
@@ -499,18 +546,18 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
   }
 
   /** Execute COUNT over the current filters and return the total. */
-  async count(column: (keyof F & string) | '*' = '*'): Promise<Result<number>> {
+  async count(column: (keyof F & string) | '*' = '*'): Promise<Result<number | string>> {
     return guarded('query', async () => {
       const { sql, params } = this.toCountSQL(column);
       const rows = await this.driver.query<Record<string, unknown>>(sql, params);
       const first = rows[0];
       const value = first ? first['count'] : 0;
-      return ok(Number(value), 'Count retrieved');
+      return ok(exactInteger(value), 'Count retrieved');
     });
   }
 
   /** Run one aggregate and return its value, or null when no rows match. */
-  private async aggregate(fn: AggregateFn, column: keyof F & string): Promise<Result<number | null>> {
+  private async aggregate(fn: AggregateFn, column: keyof F & string): Promise<Result<number | string | null>> {
     return guarded('query', async () => {
       const { sql, params } = this.toAggregateSQL(fn, column);
       const rows = await this.driver.query<Record<string, unknown>>(sql, params);
@@ -518,27 +565,27 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
       if (value === null || value === undefined) {
         return ok(null, `${fn} retrieved`);
       }
-      return ok(Number(value), `${fn} retrieved`);
+      return ok(exactNumeric(value), `${fn} retrieved`);
     });
   }
 
   /** Sum a column over the current filters, or null when no rows match. */
-  async sum(column: keyof F & string): Promise<Result<number | null>> {
+  async sum(column: keyof F & string): Promise<Result<number | string | null>> {
     return this.aggregate('SUM', column);
   }
 
   /** Average a column over the current filters, or null when no rows match. */
-  async avg(column: keyof F & string): Promise<Result<number | null>> {
+  async avg(column: keyof F & string): Promise<Result<number | string | null>> {
     return this.aggregate('AVG', column);
   }
 
   /** Minimum of a column over the current filters, or null when no rows match. */
-  async min(column: keyof F & string): Promise<Result<number | null>> {
+  async min(column: keyof F & string): Promise<Result<number | string | null>> {
     return this.aggregate('MIN', column);
   }
 
   /** Maximum of a column over the current filters, or null when no rows match. */
-  async max(column: keyof F & string): Promise<Result<number | null>> {
+  async max(column: keyof F & string): Promise<Result<number | string | null>> {
     return this.aggregate('MAX', column);
   }
 
@@ -569,7 +616,7 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
         total: total.data,
         page: safePage,
         perPage: safePerPage,
-        lastPage: Math.ceil(total.data / safePerPage),
+        lastPage: pageCount(total.data, safePerPage),
       },
       'Page retrieved',
     );
