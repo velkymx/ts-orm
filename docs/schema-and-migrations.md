@@ -83,14 +83,14 @@ const again = await migrate(driver, [createPosts]);
 console.log(again.applied);   // [] nothing to do
 ```
 
-A migration whose `up` throws stops the run without being recorded, so the next run retries exactly the remainder. `rollback` reverses the latest batch, newest first, and throws on a name it was not given rather than guessing:
+A migration whose `up` throws stops the run without being recorded. `migrate` and `rollback` serialize through an engine-wide lock and run on one checked-out connection. Transactional engines roll back failed migration work; engines such as MySQL may commit DDL implicitly, so migrations must still be safe to retry. `rollback` reverses the latest batch, newest first, and throws on a name it was not given rather than guessing:
 
 ```ts
 const reverted = await rollback(driver, [createPosts]);
 console.log(reverted.reverted); // ['20240101000000_create_posts']
 ```
 
-DDL is not transactional on every engine, so the runner records each migration after its `up` succeeds and leans on `IF NOT EXISTS` for safe retries rather than wrapping the batch in one transaction.
+The lock prevents concurrent processes from reading the same pending migration set and applying it twice. The runner records each migration after its `up` succeeds; schema builders use guarded creation where supported to make retries safe after engines that implicitly commit DDL.
 
 ## The CLI
 

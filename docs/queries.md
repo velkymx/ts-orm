@@ -123,11 +123,11 @@ if (youngest.success && youngest.data) console.log(youngest.data.name);
 
 ## Counting and aggregates
 
-`count` reuses the current filters and ignores ordering and paging. `sum`, `avg`, `min`, and `max` aggregate one column and return `null` when no rows match:
+`count` reuses the current filters and ignores ordering and paging. `sum`, `avg`, `min`, and `max` aggregate one column and return `null` when no rows match. Numeric results are numbers when safe; exact large integers and decimal values may be returned as strings to avoid precision loss:
 
 ```ts
 const adults = await query(driver, User).where('age', '>=', 18).count();
-console.log(adults.data); // a number
+  console.log(adults.data); // a number or exact digit string
 
 const oldest = await query(driver, User).max('age');
 const average = await query(driver, User).where('role', 'staff').avg('age');
@@ -135,7 +135,7 @@ const average = await query(driver, User).where('role', 'staff').avg('age');
 
 ## Pagination
 
-`paginate` composes a count with one bounded page into a totals envelope. It clamps the page to at least 1 and the page size to between 1 and 100, so hostile input cannot request the whole table:
+`paginate` composes a count with one bounded page into a totals envelope. `total` and `lastPage` can be strings when needed to preserve exact large counts. It clamps the page to at least 1 and the page size to between 1 and 100, so hostile input cannot request the whole table:
 
 ```ts
 const result = await query(driver, User).orderBy('age', 'asc').paginate(1, 20);
@@ -148,7 +148,7 @@ Like every other runner, `paginate` returns a `Result`: count or read failures c
 
 ## Deleting
 
-`delete` runs a `DELETE` over the current filters and reports how many rows it removed:
+`delete` runs a `DELETE` over the current filters and reports how many rows it removed. It throws when filters are absent or simplify to an always-true predicate, preventing an accidental whole-table delete. An empty `IN` condition remains a safe no-match delete:
 
 ```ts
 const removed = await query(driver, User).where('role', 'banned').delete();
