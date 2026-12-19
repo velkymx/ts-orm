@@ -205,6 +205,52 @@ describe('relations (issue 22)', () => {
 });
 
 describe('deleteRelated (issue 70)', () => {
+  it('chunks large delete key sets and keeps the operation atomic', async () => {
+    const driver = await setup();
+    await driver.execute('INSERT INTO "articles" ("author_id", "title") VALUES (?, ?)', [501, 'blocked']);
+    await driver.execute(
+      'CREATE TRIGGER "block_late_article_delete" BEFORE DELETE ON "articles" ' +
+        'WHEN OLD."author_id" = 501 BEGIN SELECT RAISE(ABORT, \'blocked\'); END',
+      [],
+    );
+    const ids = Array.from({ length: 501 }, (_, index) => index + 1);
+    let deletes = 0;
+    const counted: Driver = {
+      dialect: driver.dialect,
+      query: (sql, params) => driver.query(sql, params),
+      execute: async (sql, params) => {
+        if (sql.startsWith('DELETE')) deletes += 1;
+        return driver.execute(sql, params);
+      },
+      close: () => driver.close(),
+      async beginTransaction() {
+        const begin = driver.beginTransaction;
+        if (!begin) throw new Error('expected beginTransaction');
+        const tx = await begin();
+        return {
+          dialect: tx.dialect,
+          query: (sql, params) => tx.query(sql, params),
+          execute: async (sql, params) => {
+            if (sql.startsWith('DELETE')) deletes += 1;
+            return tx.execute(sql, params);
+          },
+          close: () => tx.close(),
+          commit: () => tx.commit(),
+          rollback: () => tx.rollback(),
+          release: () => tx.release(),
+          [Symbol.asyncDispose]: () => tx[Symbol.asyncDispose](),
+        };
+      },
+      [Symbol.asyncDispose]: () => driver[Symbol.asyncDispose](),
+    };
+
+    await expect(deleteRelated(counted, hasMany(Author, Article, 'author_id'), ids)).rejects.toThrow();
+    expect(deletes).toBe(2);
+    const rows = await driver.query<Record<string, unknown>>('SELECT "author_id" FROM "articles" ORDER BY "author_id"', []);
+    expect(rows.map((row) => row['author_id'])).toEqual([1, 1, 2, 501]);
+    await driver.close();
+  });
+
   it('removes hasMany children in one statement', async () => {
     const driver = await setup();
     const n = await deleteRelated(driver, hasMany(Author, Article, 'author_id'), [1]);
