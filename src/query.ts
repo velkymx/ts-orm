@@ -226,6 +226,33 @@ function compileList(
   return out;
 }
 
+type PredicateState = 'true' | 'false' | 'unknown';
+
+function combinePredicate(left: PredicateState, right: PredicateState, op: BooleanOp): PredicateState {
+  if (op === 'AND') {
+    if (left === 'false' || right === 'false') return 'false';
+    return left === 'true' && right === 'true' ? 'true' : 'unknown';
+  }
+  if (left === 'true' || right === 'true') return 'true';
+  return left === 'false' && right === 'false' ? 'false' : 'unknown';
+}
+
+function nodePredicateState(node: ConditionNode): PredicateState {
+  if (node.kind === 'tautology') return node.value ? 'true' : 'false';
+  if (node.kind === 'group') return listPredicateState(node.children);
+  return 'unknown';
+}
+
+function listPredicateState(nodes: readonly ConditionNode[]): PredicateState {
+  if (nodes.length === 0) return 'true';
+  let state = nodePredicateState(nodes[0]!);
+  for (let i = 1; i < nodes.length; i += 1) {
+    const node = nodes[i]!;
+    state = combinePredicate(state, nodePredicateState(node), node.boolean);
+  }
+  return state;
+}
+
 /**
  * Chainable SELECT builder bound to one struct and driver. Every method
  * returns this for chaining, toSQL compiles without I/O, get/first/count
@@ -628,6 +655,10 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
     const counter: Counter = { n: 0 };
     const params: BindValue[] = [];
     const table = safeIdentifier(this.struct.table, dialect, 'table name');
+    const hasSoftScope = this.softColumn !== null && !this.includeTrashed;
+    if (!hasSoftScope && listPredicateState(this.nodes) === 'true') {
+      throw new Error('delete requires an effective predicate');
+    }
     const where = this.buildWhere(dialect, counter, params);
     return { sql: `DELETE FROM ${table}${where}`, params };
   }
