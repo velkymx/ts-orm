@@ -82,8 +82,11 @@ Structs carry everything the layers need: column names and field types
 for SQL and hydration, `required` plus `length` plus `enum` for
 validation, `default` for insert behavior (`auto_increment` columns are
 never written, database defaults are omitted so the engine applies
-them). `RowOf`, `InsertOf`, and `UpdateOf` project the metadata into
-read, write, and partial-update shapes. Introspection
+them). An absent database default is `null`; an explicit empty-string
+default remains `''`. Runtime validation and `InsertOf` both allow
+omission when a database default exists. `RowOf`, `InsertOf`, and
+`UpdateOf` project the metadata into read, write, and partial-update
+shapes. Introspection
 (`generateStructFromTable`) reads the same shape back out of a live
 database for scaffolding, and `structColumns` folds it forward into
 schema-builder column definitions.

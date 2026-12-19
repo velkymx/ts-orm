@@ -102,7 +102,7 @@ function enumValues(rawType: string): readonly string[] {
   return arg.length > 0 ? arg.split(',') : [];
 }
 
-/** Resolve the struct default from SHOW COLUMNS nullability and default. */
+/** Preserve an explicit empty-string default; absent database defaults stay null. */
 function resolveDefault(row: ShowColumnRow, auto: boolean): string | null {
   if (auto) {
     return 'auto_increment';
@@ -113,7 +113,7 @@ function resolveDefault(row: ShowColumnRow, auto: boolean): string | null {
     return bare === 'current_timestamp' ? 'current_timestamp' : current;
   }
   if (current === null || current === undefined) {
-    return row.Null === 'NO' ? '' : null;
+    return null;
   }
   return String(current);
 }

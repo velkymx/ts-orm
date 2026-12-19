@@ -78,7 +78,7 @@ describe('mapColumnToField (issue 42)', () => {
       type: 'enum',
       required: true,
       length: null,
-      default: '',
+      default: null,
       enum: ['a', 'b'],
     });
   });
@@ -91,6 +91,12 @@ describe('mapColumnToField (issue 42)', () => {
       mapColumnToField(col({ Field: 'c', Type: 'datetime', Default: 'CURRENT_TIMESTAMP()', Extra: '' })).default,
     ).toBe('current_timestamp');
     expect(mapColumnToField(col({ Field: 'n', Type: 'text', Null: 'YES', Default: null, Extra: '' })).default).toBeNull();
+    expect(
+      mapColumnToField(col({ Field: 'required', Type: 'varchar(5)', Null: 'NO', Default: null, Extra: '' })).default,
+    ).toBeNull();
+    expect(
+      mapColumnToField(col({ Field: 'empty', Type: 'varchar(5)', Null: 'NO', Default: '', Extra: '' })).default,
+    ).toBe('');
     expect(mapColumnToField(col({ Field: 's', Type: "varchar(5)", Default: 'hi', Extra: '' })).default).toBe('hi');
   });
 

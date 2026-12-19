@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { defineStruct } from '../src/struct.js';
 import { validatePayload, type ValidationError } from '../src/validation.js';
+import type { InsertOf } from '../src/struct.js';
 
 const fields = defineStruct('accounts', {
   id: { type: 'number', required: true, default: 'auto_increment' },
@@ -36,6 +37,20 @@ describe('validatePayload insert mode (skipAutoIncrement)', () => {
       field: 'email',
       message: 'email is required',
     });
+  });
+
+  it('allows omission when a required field has a database default', () => {
+    const settings = defineStruct('settings', {
+      label: { type: 'string', required: true, default: '' },
+      created_at: { type: 'datetime', required: true, default: 'current_timestamp' },
+      required_value: { type: 'string', required: true },
+    });
+    const validInsert: InsertOf<typeof settings.fields> = { required_value: 'present' };
+
+    expect(validInsert).toEqual({ required_value: 'present' });
+    expect(validatePayload(settings.fields, {}, { skipAutoIncrement: true })).toEqual([
+      { field: 'required_value', message: 'required_value is required' },
+    ]);
   });
 });
 

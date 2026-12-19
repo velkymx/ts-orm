@@ -98,9 +98,9 @@ export interface ValidateOptions {
 
 /**
  * Validate a payload against a struct's fields, returning one error per
- * offending column. Absent non-required fields are skipped; `partial` mode
- * skips absent required fields too so partial updates are not forced to
- * resend every column.
+ * offending column. Absent fields with database defaults are skipped;
+ * `partial` mode skips absent required fields too so partial updates are
+ * not forced to resend every column.
  */
 export function validatePayload(
   fields: Fields,
@@ -125,7 +125,8 @@ export function validatePayload(
       continue;
     }
 
-    if (def.required && (value === undefined || value === null)) {
+    const hasDatabaseDefault = def.default !== undefined && def.default !== null;
+    if (def.required && (value === null || (value === undefined && !hasDatabaseDefault))) {
       errors.push({ field: name, message: `${name} is required` });
       continue;
     }
