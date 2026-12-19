@@ -47,7 +47,7 @@ buildAddForeignKey(driver.dialect, 'comments', 'post_id', { table: 'posts', colu
 
 Column definitions take the same shape as a struct field plus a few DDL-only options (`primaryKey`, `autoIncrement`, `unique`, and `references` with an optional `onDelete`). SQLite cannot add or drop constraints after a table exists, so `buildAddForeignKey` throws for it; define those references inline in `buildCreateTable` instead.
 
-`FULLTEXT` indexes are supported only on MySQL and cannot be unique. JSON fields compile to MySQL `JSON`, PostgreSQL `JSONB`, SQLite `TEXT`, and SQL Server `NVARCHAR(MAX)`. The ORM represents JSON values as serialized strings; MySQL returns JSON text to keep its behavior consistent with that field type.
+`FULLTEXT` indexes are supported only on MySQL and cannot be unique. JSON fields compile to MySQL `JSON`, PostgreSQL `JSONB`, SQLite `TEXT`, and SQL Server `NVARCHAR(MAX)`. The ORM represents JSON values as serialized strings; the MySQL and PostgreSQL drivers preserve JSON column results as text to match that field type.
 
 ## Write a migration
 

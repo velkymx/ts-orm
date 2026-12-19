@@ -152,7 +152,7 @@ Compile a single statement without running it. The builder and CRUD layer call t
 
 - `mapColumnToField`, `generateStructFromTable` read columns; `generateTableMetadata` also reads indexes and foreign keys.
 - Types: `ShowColumnRow`, `IntrospectedField`, `IntrospectedIndex`, `IntrospectedForeignKey`, `IntrospectedTable`.
-- MySQL integer display widths are returned as `length`; unsigned integer columns include `unsigned: true`. `BIGINT` fields use `bigint`, whose inferred TypeScript value is an exact digit string. JSON fields use stringified JSON and MySQL returns JSON text.
+- MySQL integer display widths are returned as `length`; unsigned integer columns include `unsigned: true`. `BIGINT` fields use `bigint`, whose inferred TypeScript value is an exact digit string. JSON fields use serialized text across drivers; PostgreSQL JSON/JSONB and MySQL JSON results remain text.
 
 ### CLI
 
