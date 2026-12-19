@@ -2,12 +2,18 @@
  * Database configuration. Resolved from the environment with optional explicit
  * overrides, and validated up front so a missing setting fails with a clear
  * message instead of surfacing later as an opaque connection error. Importing
- * this module loads `.env` once via dotenv (which never overrides already
- * set variables); every engine's config path reads through here, so all
- * drivers pick up file settings with no manual bootstrap.
+ * this module loads `.env` once through Node's built-in environment loader;
+ * every engine's config path reads through here, so all drivers pick up file
+ * settings with no third-party bootstrap dependency.
  */
 
-import 'dotenv/config';
+try {
+  process.loadEnvFile();
+} catch (error) {
+  if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+    throw error;
+  }
+}
 
 export interface DbConfig {
   readonly host: string;

@@ -8,9 +8,10 @@ This page takes you from an empty project to a working model and your first quer
 npm i @velkymx/ts-orm
 ```
 
-MySQL support rides on the bundled `mysql2`, and SQLite uses the built-in `node:sqlite`, so neither needs anything extra. Install a peer driver only for the other engines you use:
+The core includes no database client dependencies. Install the optional peer for your chosen engine; SQLite uses Node's built-in `node:sqlite` and needs no extra package:
 
 ```bash
+npm i mysql2  # MySQL
 npm i pg      # Postgres
 npm i mssql   # SQL Server or Azure SQL
 ```

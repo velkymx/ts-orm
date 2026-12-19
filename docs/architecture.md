@@ -24,8 +24,8 @@ what the package exports and promises to keep stable, see the
 - Results, not throws, for operations. CRUD returns a `Result` envelope
   discriminated on `success`; only `findOrFail` (and model equivalents)
   throw `NotFoundError`.
-- Zero-dependency core. Engine clients (`mysql2`, `pg`, `mssql`) sit
-  behind the `Driver` contract; SQLite adds nothing on Node 24+.
+- Zero-dependency core. Engine clients (`mysql2`, `pg`, `mssql`) are
+  optional peers loaded only by their drivers; SQLite adds nothing on Node 24+.
 - Zero-setup default. `createDefaultDriver()` picks the engine from
   `DB_DIALECT` (mysql, postgres, sqlite, mssql; mysql when unset) and
   opens nothing until first use, so import plus env is the whole setup.
@@ -141,8 +141,9 @@ Per-engine differences live in exactly four places, all on `Dialect`:
 Connections are pooled per engine and created lazily: the MySQL pool on
 first use with explicit `configure`, Postgres and MSSQL pools inside
 their drivers, SQLite as a single embedded handle. Importing the
-library loads `.env` once (never overriding already set variables), so
-pool settings resolve with no manual dotenv bootstrap. `closePool` and
+library uses Node's built-in environment loader for `.env` (never overriding
+already set variables), so pool settings resolve with no dotenv dependency.
+`closePool` and
 `driver.close` release everything so processes exit cleanly.
 
 Transactions check out a dedicated connection, run `BEGIN`, then commit

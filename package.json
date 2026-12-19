@@ -38,17 +38,16 @@
   ],
   "author": "TechnoSorcery.com",
   "license": "MIT",
-  "dependencies": {
-    "dotenv": "^18.0.7",
-    "mysql2": "^3.14.0",
-    "uuid": "^14.0.3"
-  },
   "peerDependencies": {
     "mssql": ">=11",
+    "mysql2": ">=3.14.0",
     "pg": ">=8"
   },
   "peerDependenciesMeta": {
     "mssql": {
+      "optional": true
+    },
+    "mysql2": {
       "optional": true
     },
     "pg": {
@@ -61,6 +60,7 @@
     "@types/pg": "^8.23.1",
     "eslint": "^10.12.0",
     "mssql": "^12.7.6",
+    "mysql2": "^3.14.0",
     "oxlint": "^1.88.0",
     "pg": "^8.23.1",
     "prettier": "^3.5.3",

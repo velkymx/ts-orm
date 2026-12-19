@@ -1,6 +1,6 @@
 # ts-orm
 
-A type-safe TypeScript ORM you can read start to finish. One struct declaration produces your row types, validation, SQL, and DDL, so your table's columns and the types your editor enforces come from one place. No code generation, no decorators, no metadata reflection. The core has no dependencies, and `mysql2` is the only runtime dependency, used by the MySQL engine.
+A type-safe TypeScript ORM you can read start to finish. One struct declaration produces your row types, validation, SQL, and DDL, so your table's columns and the types your editor enforces come from one place. No code generation, no decorators, no metadata reflection. The core has no runtime dependencies. Database clients are optional peers loaded only when their engine is used.
 
 The same code runs on MySQL, Postgres, SQLite, and SQL Server. Build against an in-memory SQLite database and ship on Postgres without changing a query.
 
@@ -90,7 +90,7 @@ npx ts-orm migrate:rollback
 
 ## Requirements
 
-Node 24 or later. The SQLite driver uses the built-in `node:sqlite` and needs no extra package. MySQL uses the bundled `mysql2`. Postgres (`pg`) and SQL Server (`mssql`) are optional peers, installed for the engines you use.
+Node 24 or later. The SQLite driver uses the built-in `node:sqlite` and needs no extra package. Install `mysql2`, `pg`, or `mssql` as an optional peer for the engine you use.
 
 ## Performance
 
