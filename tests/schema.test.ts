@@ -117,6 +117,16 @@ describe('create table (issue 24)', () => {
     );
   });
 
+  it('preserves unsigned BIGINT auto-increment primary keys on MySQL', () => {
+    const Ledger = defineStruct('ledger', {
+      id: { type: 'bigint', required: true, length: 20, unsigned: true, default: 'auto_increment' },
+    });
+
+    expect(buildCreateTable(mysql, 'ledger', structColumns(Ledger))).toBe(
+      'CREATE TABLE IF NOT EXISTS `ledger` (`id` BIGINT(20) UNSIGNED NOT NULL PRIMARY KEY AUTO_INCREMENT)',
+    );
+  });
+
   it('rejects hostile identifiers and bad rules', () => {
     expect(() => buildCreateTable(mysql, 'x; DROP', POSTS)).toThrow();
     expect(() => buildCreateTable(mssql, "users' OR 1=1 --", POSTS)).toThrow();

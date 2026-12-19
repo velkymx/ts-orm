@@ -22,7 +22,7 @@ const sql = buildCreateTable(driver.dialect, 'posts', structColumns(Post));
 await driver.execute(sql, []);
 ```
 
-`buildCreateTable` is safe to rerun: it emits `IF NOT EXISTS`, or an `OBJECT_ID` guard on SQL Server, and uses each engine's native strategy for auto-increment primary keys.
+`buildCreateTable` is safe to rerun: it emits `IF NOT EXISTS`, or an `OBJECT_ID` guard on SQL Server, and uses each engine's native strategy for auto-increment primary keys. MySQL auto-increment keys retain their declared `INT` or `BIGINT` width and unsigned modifier. PostgreSQL uses `BIGSERIAL` for `bigint` keys, SQL Server uses `BIGINT IDENTITY`, and SQLite uses its required `INTEGER` primary key form.
 
 ## The rest of the schema builder
 

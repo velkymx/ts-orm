@@ -13,6 +13,7 @@ describe.runIf(LIVE)('MySQL schema metadata integration', () => {
     const suffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     const parentTable = `tsorm_parent_${suffix}`;
     const itemTable = `tsorm_items_${suffix}`;
+    const ledgerTable = `tsorm_ledger_${suffix}`;
 
     const Parent = defineStruct(parentTable, {
       id: { type: 'number', required: true, default: 'auto_increment' },
@@ -28,9 +29,14 @@ describe.runIf(LIVE)('MySQL schema metadata integration', () => {
       title: { type: 'string', required: true, length: 100 },
       record: { type: 'json', required: true },
     });
+    const Ledger = defineStruct(ledgerTable, {
+      id: { type: 'bigint', required: true, length: 20, unsigned: true, default: 'auto_increment' },
+      label: { type: 'string', required: true, length: 80 },
+    });
 
     let parentCreated = false;
     let itemCreated = false;
+    let ledgerCreated = false;
     try {
       await driver.execute(buildCreateTable(mysql, parentTable, structColumns(Parent)), []);
       parentCreated = true;
@@ -42,6 +48,23 @@ describe.runIf(LIVE)('MySQL schema metadata integration', () => {
       await driver.execute(buildCreateTable(mysql, itemTable, itemColumns), []);
       itemCreated = true;
       await driver.execute(buildCreateIndex(mysql, itemTable, ['title'], { type: 'FULLTEXT' }), []);
+      await driver.execute(buildCreateTable(mysql, ledgerTable, structColumns(Ledger)), []);
+      ledgerCreated = true;
+      const ledgerInsert = await driver.execute(
+        `INSERT INTO \`${ledgerTable}\` (label) VALUES (?)`,
+        ['unsigned bigint identity'],
+      );
+      expect(Number(ledgerInsert.insertId)).toBe(1);
+      const ledgerMetadata = await generateTableMetadata(driver, ledgerTable);
+      expect(ledgerMetadata.fields).toContainEqual(
+        expect.objectContaining({
+          name: 'id',
+          type: 'bigint',
+          length: 20,
+          unsigned: true,
+          default: 'auto_increment',
+        }),
+      );
 
       const parent = await driver.execute(`INSERT INTO \`${parentTable}\` (name) VALUES (?)`, ['parent']);
       const parentId = Number(parent.insertId);
@@ -78,9 +101,13 @@ describe.runIf(LIVE)('MySQL schema metadata integration', () => {
         if (itemCreated) await driver.execute(`DROP TABLE IF EXISTS \`${itemTable}\``, []);
       } finally {
         try {
-          if (parentCreated) await driver.execute(`DROP TABLE IF EXISTS \`${parentTable}\``, []);
+          if (ledgerCreated) await driver.execute(`DROP TABLE IF EXISTS \`${ledgerTable}\``, []);
         } finally {
-          await driver.close();
+          try {
+            if (parentCreated) await driver.execute(`DROP TABLE IF EXISTS \`${parentTable}\``, []);
+          } finally {
+            await driver.close();
+          }
         }
       }
     }
