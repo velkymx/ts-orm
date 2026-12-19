@@ -45,6 +45,11 @@ function quoted(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
+/** Escape a validated identifier for SQL Server's OBJECT_ID string literal. */
+function mssqlStringLiteral(value: string): string {
+  return `N'${value.replace(/'/g, "''")}'`;
+}
+
 /** Validated delete rule, or empty when absent. */
 function deleteRule(rule: string | undefined): string {
   if (rule === undefined) {
@@ -242,7 +247,7 @@ export function buildCreateTable(
   const defs = names.map((name) => columnSql(dialect, name, columns[name] as ColumnDef));
   const qualified = safeIdentifier(table, dialect, 'table name');
   if (dialect.name === 'mssql') {
-    return `IF OBJECT_ID(N'${table}', N'U') IS NULL CREATE TABLE ${qualified} (${defs.join(', ')})`;
+    return `IF OBJECT_ID(${mssqlStringLiteral(table)}, N'U') IS NULL CREATE TABLE ${qualified} (${defs.join(', ')})`;
   }
   return `CREATE TABLE IF NOT EXISTS ${qualified} (${defs.join(', ')})`;
 }

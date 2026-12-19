@@ -119,6 +119,7 @@ describe('create table (issue 24)', () => {
 
   it('rejects hostile identifiers and bad rules', () => {
     expect(() => buildCreateTable(mysql, 'x; DROP', POSTS)).toThrow();
+    expect(() => buildCreateTable(mssql, "users' OR 1=1 --", POSTS)).toThrow();
     expect(() =>
       buildCreateTable(mysql, 't', { c: { type: 'number', references: { table: 'a', column: 'b', onDelete: 'WIPE' } } }),
     ).toThrow(/onDelete/);
