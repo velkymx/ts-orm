@@ -28,6 +28,7 @@ export function mapSqliteError(error: unknown): OrmError {
 export function createSqliteDriver(options: SqliteOptions = {}): Driver {
   const filename = options.filename ?? process.env.DB_FILE ?? ':memory:';
   let db: DatabaseSync | null = null;
+  let poisoned: unknown | null = null;
 
   // One shared handle means one writer: a FIFO mutex serializes top-level
   // transactions and keeps ordinary operations out of an open one. Calls
@@ -75,6 +76,9 @@ export function createSqliteDriver(options: SqliteOptions = {}): Driver {
   }
 
   function getDb(): DatabaseSync {
+    if (poisoned !== null) {
+      throw new Error('SQLite connection is unusable after failed rollback', { cause: poisoned });
+    }
     if (!db) {
       db = new DatabaseSync(filename);
     }
@@ -85,6 +89,7 @@ export function createSqliteDriver(options: SqliteOptions = {}): Driver {
     if (db) {
       db.close();
       db = null;
+      poisoned = null;
     }
   }
 
@@ -132,7 +137,12 @@ export function createSqliteDriver(options: SqliteOptions = {}): Driver {
         handle.exec(`SAVEPOINT "${savepoint}"`);
       } else {
         await acquire();
-        handle.exec('BEGIN IMMEDIATE');
+        try {
+          handle.exec('BEGIN IMMEDIATE');
+        } catch (error) {
+          releaseLock();
+          throw mapSqliteError(error);
+        }
       }
       let done = false;
       let holding = savepoint === null;
@@ -164,8 +174,11 @@ export function createSqliteDriver(options: SqliteOptions = {}): Driver {
         async close(): Promise<void> {},
 
         async [Symbol.asyncDispose](): Promise<void> {
-          settleRollback();
-          unlock();
+          try {
+            settleRollback();
+          } finally {
+            unlock();
+          }
         },
 
         async commit(): Promise<void> {
@@ -177,8 +190,11 @@ export function createSqliteDriver(options: SqliteOptions = {}): Driver {
         },
 
         async rollback(): Promise<void> {
-          settleRollback();
-          unlock();
+          try {
+            settleRollback();
+          } finally {
+            unlock();
+          }
         },
 
         async release(): Promise<void> {
@@ -191,9 +207,19 @@ export function createSqliteDriver(options: SqliteOptions = {}): Driver {
       /** Roll back unless already settled. Shared by rollback and dispose. */
       function settleRollback(): void {
         if (!done) {
-          handle.exec(savepoint ? `ROLLBACK TO "${savepoint}"` : 'ROLLBACK');
-          if (savepoint) handle.exec(`RELEASE "${savepoint}"`);
-          done = true;
+          try {
+            handle.exec(savepoint ? `ROLLBACK TO "${savepoint}"` : 'ROLLBACK');
+            if (savepoint) handle.exec(`RELEASE "${savepoint}"`);
+            done = true;
+          } catch (error) {
+            try {
+              handle.close();
+              if (db === handle) db = null;
+            } catch (closeError) {
+              poisoned = closeError;
+            }
+            throw error;
+          }
         }
       }
 
