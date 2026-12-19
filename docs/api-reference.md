@@ -57,7 +57,12 @@ CRUD and builder calls return a `Result` discriminated on `success`. Check `succ
 The smallest layer. Each function takes the driver and the struct and returns a `Result`; `findOrFail` throws `NotFoundError` on a miss.
 
 - `create`, `read`, `readOne`, `readWith`, `findOrFail`, `update`, `remove`, `NotFoundError`.
-- Types: `ReadOptions`, `JoinSpec`.
+- Types: `ReadOptions`, `JoinSpec`, `JoinReadOptions`, `JoinSelection`.
+
+`readWith` accepts `options.select` for explicit joined projections. Each entry
+uses `{ column: 'posts.id', as: 'post_id' }`; columns may be bare or qualified,
+and aliases must be bare identifiers. The default remains `SELECT *`, where
+duplicate result names are overwritten by later joined tables.
 
 ### The query builder
 

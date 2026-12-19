@@ -45,7 +45,7 @@ export {
   validateRow,
 } from './validation.js';
 
-export type { BuiltStatement, ReadOptions, JoinSpec } from './crud.js';
+export type { BuiltStatement, ReadOptions, JoinSpec, JoinSelection, JoinReadOptions } from './crud.js';
 export {
   buildInsert,
   buildSelect,
