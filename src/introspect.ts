@@ -155,8 +155,13 @@ function resolveDefault(row: ShowColumnRow, auto: boolean): string | null {
   }
   const current = row.Default;
   if (typeof current === 'string') {
-    const bare = current.toLowerCase().replace(/\(\)$/, '');
-    return bare === 'current_timestamp' ? 'current_timestamp' : current;
+    const timestamp = /^current_timestamp(?:\((\d*)\))?$/i.exec(current);
+    if (timestamp && (timestamp[1] === undefined || timestamp[1] === '' || Number(timestamp[1]) <= 6)) {
+      return timestamp[1] === undefined || timestamp[1] === ''
+        ? 'current_timestamp'
+        : `current_timestamp(${Number(timestamp[1])})`;
+    }
+    return current;
   }
   if (current === null || current === undefined) {
     return null;

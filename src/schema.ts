@@ -182,8 +182,12 @@ function defaultSql(dialect: Dialect, column: ColumnDef): string {
   if (typeof value === 'number') {
     return ` DEFAULT ${value}`;
   }
-  if (/^current_timestamp$/i.test(value)) {
-    return ' DEFAULT CURRENT_TIMESTAMP';
+  const timestamp = /^current_timestamp(?:\((\d+)\))?$/i.exec(value);
+  if (timestamp) {
+    const precision = timestamp[1] === undefined ? undefined : Number(timestamp[1]);
+    if (precision === undefined || (Number.isInteger(precision) && precision >= 0 && precision <= 6)) {
+      return ` DEFAULT CURRENT_TIMESTAMP${precision === undefined ? '' : `(${precision})`}`;
+    }
   }
   return ` DEFAULT ${quoted(value)}`;
 }
@@ -346,8 +350,8 @@ export function structColumns(struct: Struct<string, Fields>): Record<string, Co
       ...(def.enum === undefined ? {} : { enum: [...def.enum] }),
       ...(def.default === 'auto_increment'
         ? { primaryKey: true, autoIncrement: true }
-        : def.default === 'current_timestamp'
-          ? { default: 'CURRENT_TIMESTAMP' }
+        : typeof def.default === 'string' && /^current_timestamp(?:\([0-6]\))?$/i.test(def.default)
+          ? { default: def.default.toUpperCase() }
           : def.default === undefined || def.default === null
             ? {}
             : { default: def.default }),
