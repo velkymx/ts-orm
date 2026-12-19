@@ -32,6 +32,16 @@ describe('sqlite driver', () => {
     await driver.close();
   });
 
+  it('returns large SQLite row IDs as exact digit strings', async () => {
+    const driver = createSqliteDriver({ filename: ':memory:' });
+    await driver.execute('CREATE TABLE large_ids (id INTEGER PRIMARY KEY)', []);
+
+    const result = await driver.execute('INSERT INTO large_ids (id) VALUES (?)', [9007199254740993n]);
+
+    expect(result.insertId).toBe('9007199254740993');
+    await driver.close();
+  });
+
   it('closes cleanly when no database has been opened', async () => {
     const driver = createSqliteDriver({ filename: ':memory:' });
     await expect(driver.close()).resolves.toBeUndefined();

@@ -25,6 +25,19 @@ export function mapSqliteError(error: unknown): OrmError {
   return new OrmError(code, error);
 }
 
+/** Preserve SQLite row IDs that exceed JavaScript's exact integer range. */
+function insertIdValue(value: number | bigint): number | string {
+  if (typeof value === 'bigint') {
+    return value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)
+      ? value.toString()
+      : Number(value);
+  }
+  if (!Number.isSafeInteger(value)) {
+    throw new RangeError('SQLite insert ID cannot be represented exactly');
+  }
+  return value;
+}
+
 export function createSqliteDriver(options: SqliteOptions = {}): Driver {
   const filename = options.filename ?? process.env.DB_FILE ?? ':memory:';
   let db: DatabaseSync | null = null;
@@ -111,9 +124,10 @@ export function createSqliteDriver(options: SqliteOptions = {}): Driver {
       return guarded(() => {
         try {
           const statement = getDb().prepare(text);
+          statement.setReadBigInts(true);
           const info = statement.run(...(params as SQLInputValue[]));
           return {
-            insertId: Number(info.lastInsertRowid),
+            insertId: insertIdValue(info.lastInsertRowid),
             affectedRows: Number(info.changes),
           };
         } catch (error) {
@@ -161,9 +175,10 @@ export function createSqliteDriver(options: SqliteOptions = {}): Driver {
         async execute(text: string, params: readonly BindValue[]): Promise<ExecuteResult> {
           try {
             const statement = handle.prepare(text);
+            statement.setReadBigInts(true);
             const info = statement.run(...(params as SQLInputValue[]));
             return {
-              insertId: Number(info.lastInsertRowid),
+              insertId: insertIdValue(info.lastInsertRowid),
               affectedRows: Number(info.changes),
             };
           } catch (error) {
