@@ -83,6 +83,19 @@ function isExactInteger(value: unknown): boolean {
   return typeof value === 'string' && /^-?\d+$/.test(value);
 }
 
+/** JSON fields use JSON text so every driver can bind the same scalar form. */
+function isJsonText(value: unknown): value is string {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  try {
+    JSON.parse(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A single payload validation failure, tied to the offending column. */
 export interface ValidationError {
   readonly field: string;
@@ -147,6 +160,10 @@ export function validatePayload(
       errors.push({ field: name, message: `${name} must be an exact integer string` });
     }
 
+    if (def.type === 'json' && !isJsonText(value)) {
+      errors.push({ field: name, message: `${name} must be valid JSON text` });
+    }
+
     if (def.type === 'uuid' && !isValidUUID(value)) {
       errors.push({ field: name, message: `${name} must be a valid UUID` });
     }
@@ -198,6 +215,9 @@ export function validateRow<F extends Fields>(fields: F, row: Record<string, unk
     }
     if (def.type === 'bigint' && !isExactInteger(value)) {
       errors.push(`${name} must be an exact integer string`);
+    }
+    if (def.type === 'json' && !isJsonText(value)) {
+      errors.push(`${name} must be valid JSON text`);
     }
     if (def.type === 'string' && typeof value !== 'string') {
       errors.push(`${name} must be a string`);

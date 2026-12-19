@@ -39,6 +39,8 @@ export function getPool(): Pool {
       // BIGINT and DECIMAL arrive as exact-digit strings, matching pg.
       supportBigNumbers: true,
       bigNumberStrings: true,
+      // Keep JSON columns consistent with the ORM's string-backed field type.
+      jsonStrings: true,
     });
   }
   return pool;

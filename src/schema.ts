@@ -27,6 +27,8 @@ export interface ColumnDef {
   readonly primaryKey?: boolean;
   readonly autoIncrement?: boolean;
   readonly unique?: boolean;
+  /** Preserve MySQL integer signedness when a field was introspected. */
+  readonly unsigned?: boolean;
   /**
    * Allowed values. MySQL enforces ENUM natively; other engines store
    * TEXT (VARCHAR on MSSQL) and rely on app-side validation instead.
@@ -76,7 +78,13 @@ function typeSql(dialect: Dialect, column: ColumnDef): string {
   }
   switch (column.type) {
     case 'number':
-      return dialect.name === 'postgres' || dialect.name === 'sqlite' ? 'INTEGER' : 'INT';
+      if (dialect.name === 'postgres' || dialect.name === 'sqlite') {
+        return 'INTEGER';
+      }
+      if (dialect.name === 'mysql') {
+        return `INT${column.length === undefined ? '' : `(${column.length})`}${column.unsigned === true ? ' UNSIGNED' : ''}`;
+      }
+      return 'INT';
     case 'string':
       if (dialect.name === 'sqlite' || column.length === undefined) {
         return 'TEXT';
@@ -115,7 +123,15 @@ function typeSql(dialect: Dialect, column: ColumnDef): string {
       if (dialect.name === 'sqlite') {
         return 'TEXT';
       }
-      return 'BIGINT';
+      return `BIGINT${dialect.name === 'mysql' && column.length !== undefined ? `(${column.length})` : ''}${dialect.name === 'mysql' && column.unsigned === true ? ' UNSIGNED' : ''}`;
+    case 'json':
+      if (dialect.name === 'mysql') {
+        return 'JSON';
+      }
+      if (dialect.name === 'postgres') {
+        return 'JSONB';
+      }
+      return dialect.name === 'mssql' ? 'NVARCHAR(MAX)' : 'TEXT';
     case 'datetime':
       if (dialect.name === 'postgres') {
         return 'TIMESTAMP';
@@ -252,15 +268,21 @@ export function buildCreateIndex(
   dialect: Dialect,
   table: string,
   columns: readonly string[],
-  opts: { unique?: boolean; name?: string } = {},
+  opts: { unique?: boolean; name?: string; type?: 'FULLTEXT' } = {},
 ): string {
   if (columns.length === 0) {
     throw new Error('createIndex needs at least one column');
   }
-  const unique = opts.unique === true ? 'UNIQUE ' : '';
+  if (opts.type === 'FULLTEXT' && dialect.name !== 'mysql') {
+    throw new Error('FULLTEXT indexes are supported only by mysql');
+  }
+  if (opts.type === 'FULLTEXT' && opts.unique === true) {
+    throw new Error('FULLTEXT indexes cannot be unique');
+  }
+  const kind = opts.type === 'FULLTEXT' ? 'FULLTEXT ' : opts.unique === true ? 'UNIQUE ' : '';
   const name = opts.name ?? indexName(table, columns);
   const list = columns.map((c) => safeIdentifier(c, dialect, 'column name')).join(', ');
-  return `CREATE ${unique}INDEX ${safeIdentifier(name, dialect, 'index name')} ON ${safeIdentifier(table, dialect, 'table name')} (${list})`;
+  return `CREATE ${kind}INDEX ${safeIdentifier(name, dialect, 'index name')} ON ${safeIdentifier(table, dialect, 'table name')} (${list})`;
 }
 
 /** DROP INDEX in each engine's spelling, IF EXISTS where supported. */
@@ -309,6 +331,7 @@ export function structColumns(struct: Struct<string, Fields>): Record<string, Co
       type: def.type,
       required: def.required ?? false,
       ...(def.length === undefined ? {} : { length: def.length }),
+      ...(def.unsigned === undefined ? {} : { unsigned: def.unsigned }),
       ...(def.enum === undefined ? {} : { enum: [...def.enum] }),
       ...(def.default === 'auto_increment'
         ? { primaryKey: true, autoIncrement: true }

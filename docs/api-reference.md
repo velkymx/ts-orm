@@ -38,6 +38,7 @@ There is no changelog file. The record of what changed in a release is the set o
 One `defineStruct` call declares a table and infers its row, insert, and update types. Never hand-write those types.
 
 - `defineStruct` builds a bound struct from a table name and a field map.
+- Field types include exact string-backed `bigint` and string-backed `json`; MySQL integer signedness can be retained with `unsigned: true`.
 - Types: `Struct`, `Fields`, `FieldDef`, `FieldType`, `ScalarOf`, `RowOf`, `InsertOf`, `UpdateOf`.
 
 ### Drivers and configuration
@@ -121,7 +122,7 @@ Run code around model writes; after-hooks defer to commit inside a transaction.
 
 Build DDL from the same structs and run ordered migrations against a tracking table. This is the supported way to create schema; do not hand-write DDL.
 
-- `structColumns`, `indexName`, `buildCreateTable`, `buildAddColumn`, `buildDropColumn`, `buildCreateIndex`, `buildDropIndex`, `buildAddForeignKey`.
+- `structColumns`, `indexName`, `buildCreateTable`, `buildAddColumn`, `buildDropColumn`, `buildCreateIndex`, `buildDropIndex`, `buildAddForeignKey`. `buildCreateIndex` supports MySQL FULLTEXT indexes with `{ type: 'FULLTEXT' }`.
 - `migrate`, `rollback`, `trackingSql`, `MIGRATIONS_TABLE`.
 - Types: `ColumnDef`, `ReferenceDef`, `Migration`, `MigrateResult`, `RollbackResult`, `TrackingSql`.
 
@@ -154,9 +155,9 @@ Compile a single statement without running it. The builder and CRUD layer call t
 
 ### Introspection
 
-- `mapColumnToField`, `generateStructFromTable` read a live table back into struct fields.
-- Types: `ShowColumnRow`, `IntrospectedField`.
-- MySQL integer display widths are returned as `length`; unsigned integer columns include `unsigned: true`. `BIGINT` fields use `bigint`, whose inferred TypeScript value is an exact digit string.
+- `mapColumnToField`, `generateStructFromTable` read columns; `generateTableMetadata` also reads indexes and foreign keys.
+- Types: `ShowColumnRow`, `IntrospectedField`, `IntrospectedIndex`, `IntrospectedForeignKey`, `IntrospectedTable`.
+- MySQL integer display widths are returned as `length`; unsigned integer columns include `unsigned: true`. `BIGINT` fields use `bigint`, whose inferred TypeScript value is an exact digit string. JSON fields use stringified JSON and MySQL returns JSON text.
 
 ### CLI
 

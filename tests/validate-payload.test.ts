@@ -72,6 +72,16 @@ describe('validatePayload exact numerics (issue 181)', () => {
   });
 });
 
+describe('validatePayload JSON fields', () => {
+  const fields = defineStruct('events', { record: { type: 'json', required: true } }).fields;
+
+  it('accepts JSON text and rejects malformed or non-string values', () => {
+    expect(validatePayload(fields, { record: '{"kind":"created"}' })).toEqual([]);
+    expect(validatePayload(fields, { record: '{bad json}' }).map((error) => error.field)).toEqual(['record']);
+    expect(validatePayload(fields, { record: { kind: 'created' } }).map((error) => error.field)).toEqual(['record']);
+  });
+});
+
 describe('validatePayload partial mode', () => {
   it('skips absent fields so partial updates pass', () => {
     const errors = validatePayload(fields, { email: 'x@y.co' }, { partial: true });

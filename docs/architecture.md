@@ -48,6 +48,8 @@ what the package exports and promises to keep stable, see the
   the generated field JSON. The CLI `struct`
   command prints that mapping as JSON; shaping it into `defineStruct`
   stays a caller decision.
+  `generateTableMetadata` adds indexes and grouped foreign keys; MySQL
+  JSON columns map to the string-backed `json` field type.
 
 ## Query execution
 
