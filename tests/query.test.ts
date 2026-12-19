@@ -14,6 +14,18 @@ const User = defineStruct('users', {
   created_at: { type: 'datetime' },
 });
 
+const typedConditions = query({} as Driver, User);
+typedConditions.where('age', 21).where('name', 'Ada').where('age', '>=', 18);
+typedConditions.whereIn('role', ['admin', 'staff']).whereBetween('age', 18, 65);
+// @ts-expect-error numeric columns reject string values
+typedConditions.where('age', '21');
+// @ts-expect-error operator predicates retain the column's value type
+typedConditions.where('age', '>=', '18');
+// @ts-expect-error IN lists retain the column's value type
+typedConditions.whereIn('age', ['18']);
+// @ts-expect-error BETWEEN bounds retain the column's value type
+typedConditions.whereBetween('age', 18, '65');
+
 function fakeDriver(dialect = mysql): Driver {
   return {
     dialect,
@@ -156,7 +168,7 @@ describe('query builder modifiers and terminals', () => {
   });
 
   it('rejects bad identifiers, binds malicious values', () => {
-    expect(() => query(fakeDriver(), User).where('age; DROP TABLE users' as never, 1).toSQL()).toThrow();
+    expect(() => query(fakeDriver(), User).where('age; DROP TABLE users' as never, 1 as never).toSQL()).toThrow();
     expect(() => query(fakeDriver(), User).orderBy('x y' as never).toSQL()).toThrow();
     const evil = "x' OR '1'='1";
     const b = query(fakeDriver(), User).where('name', evil);

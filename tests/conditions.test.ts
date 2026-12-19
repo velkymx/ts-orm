@@ -101,7 +101,7 @@ describe('conditional delete (issue 69)', () => {
   });
 
   it('rejects bad identifier columns, binds hostile values', () => {
-    expect(() => query(fakeDriver(), Post).where('s; DROP' as never, 1).toDeleteSQL()).toThrow();
+    expect(() => query(fakeDriver(), Post).where('s; DROP' as never, 1 as never).toDeleteSQL()).toThrow();
     const evil = "x' OR '1'='1";
     const b = query(fakeDriver(), Post).where('status', evil);
     expect(b.toDeleteSQL().params).toEqual([evil]);

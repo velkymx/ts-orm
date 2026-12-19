@@ -317,7 +317,10 @@ export function defineModel<Table extends string, F extends Fields>(
       if (soft === null) {
         let builder = query(target, struct);
         for (const name of Object.keys(stored)) {
-          builder = builder.where(name as keyof F & string, (stored as Record<string, unknown>)[name] as BindValue);
+          builder = builder.where(
+            name as keyof F & string,
+            (stored as Record<string, unknown>)[name] as never,
+          );
         }
         const result = await builder.delete();
         if (!result.success) {

@@ -9,7 +9,7 @@ import { safeIdentifier, escapeLike } from './identifiers.js';
 import type { BuiltStatement } from './crud.js';
 import { guarded } from './crud.js';
 import type { BindValue, Driver } from './driver.js';
-import type { Fields, RowOf, Struct } from './struct.js';
+import type { Fields, RowOf, ScalarOf, Struct } from './struct.js';
 import { ok, fail, type Result } from './result.js';
 
 /** Comparison operators accepted by where and orWhere. */
@@ -56,6 +56,8 @@ type ConditionNode =
   | { readonly kind: 'like'; readonly boolean: BooleanOp; readonly column: string; readonly substring: string }
   | { readonly kind: 'group'; readonly boolean: BooleanOp; readonly children: readonly ConditionNode[] }
   | { readonly kind: 'tautology'; readonly boolean: BooleanOp; readonly value: boolean };
+
+type ColumnValue<F extends Fields, K extends keyof F> = ScalarOf<F[K]>;
 
 /** Nested group callback, receives a fresh sub builder for parenthesized conditions. */
 export type GroupFn<Table extends string, F extends Fields> = (
@@ -220,6 +222,9 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
   }
 
   /** Add an AND condition: equality, operator form, or nested group callback. */
+  where(columnOrFn: GroupFn<Table, F>): this;
+  where<K extends keyof F & string>(column: K, value: ColumnValue<F, K>): this;
+  where<K extends keyof F & string>(column: K, operator: ComparisonOperator, value: ColumnValue<F, K>): this;
   where(
     columnOrFn: (keyof F & string) | GroupFn<Table, F>,
     opOrValue?: ComparisonOperator | BindValue,
@@ -244,6 +249,9 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
   }
 
   /** Add an OR condition: equality, operator form, or nested group callback. */
+  orWhere(columnOrFn: GroupFn<Table, F>): this;
+  orWhere<K extends keyof F & string>(column: K, value: ColumnValue<F, K>): this;
+  orWhere<K extends keyof F & string>(column: K, operator: ComparisonOperator, value: ColumnValue<F, K>): this;
   orWhere(
     columnOrFn: (keyof F & string) | GroupFn<Table, F>,
     opOrValue?: ComparisonOperator | BindValue,
@@ -268,46 +276,46 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
   }
 
   /** AND IN condition, empty list compiles to always false. */
-  whereIn(column: keyof F & string, values: readonly BindValue[]): this {
+  whereIn<K extends keyof F & string>(column: K, values: readonly ColumnValue<F, K>[]): this {
     if (values.length === 0) return this.push({ kind: 'tautology', boolean: 'AND', value: false });
     return this.push({ kind: 'in', boolean: 'AND', column, not: false, values: [...values] });
   }
 
   /** OR IN condition, empty list compiles to always false. */
-  orWhereIn(column: keyof F & string, values: readonly BindValue[]): this {
+  orWhereIn<K extends keyof F & string>(column: K, values: readonly ColumnValue<F, K>[]): this {
     if (values.length === 0) return this.push({ kind: 'tautology', boolean: 'OR', value: false });
     return this.push({ kind: 'in', boolean: 'OR', column, not: false, values: [...values] });
   }
 
   /** AND NOT IN condition, empty list compiles to always true. */
-  whereNotIn(column: keyof F & string, values: readonly BindValue[]): this {
+  whereNotIn<K extends keyof F & string>(column: K, values: readonly ColumnValue<F, K>[]): this {
     if (values.length === 0) return this.push({ kind: 'tautology', boolean: 'AND', value: true });
     return this.push({ kind: 'in', boolean: 'AND', column, not: true, values: [...values] });
   }
 
   /** OR NOT IN condition, empty list compiles to always true. */
-  orWhereNotIn(column: keyof F & string, values: readonly BindValue[]): this {
+  orWhereNotIn<K extends keyof F & string>(column: K, values: readonly ColumnValue<F, K>[]): this {
     if (values.length === 0) return this.push({ kind: 'tautology', boolean: 'OR', value: true });
     return this.push({ kind: 'in', boolean: 'OR', column, not: true, values: [...values] });
   }
 
   /** AND BETWEEN condition with two bound values. */
-  whereBetween(column: keyof F & string, low: BindValue, high: BindValue): this {
+  whereBetween<K extends keyof F & string>(column: K, low: ColumnValue<F, K>, high: ColumnValue<F, K>): this {
     return this.push({ kind: 'between', boolean: 'AND', column, not: false, low, high });
   }
 
   /** OR BETWEEN condition with two bound values. */
-  orWhereBetween(column: keyof F & string, low: BindValue, high: BindValue): this {
+  orWhereBetween<K extends keyof F & string>(column: K, low: ColumnValue<F, K>, high: ColumnValue<F, K>): this {
     return this.push({ kind: 'between', boolean: 'OR', column, not: false, low, high });
   }
 
   /** AND NOT BETWEEN condition with two bound values. */
-  whereNotBetween(column: keyof F & string, low: BindValue, high: BindValue): this {
+  whereNotBetween<K extends keyof F & string>(column: K, low: ColumnValue<F, K>, high: ColumnValue<F, K>): this {
     return this.push({ kind: 'between', boolean: 'AND', column, not: true, low, high });
   }
 
   /** OR NOT BETWEEN condition with two bound values. */
-  orWhereNotBetween(column: keyof F & string, low: BindValue, high: BindValue): this {
+  orWhereNotBetween<K extends keyof F & string>(column: K, low: ColumnValue<F, K>, high: ColumnValue<F, K>): this {
     return this.push({ kind: 'between', boolean: 'OR', column, not: true, low, high });
   }
 

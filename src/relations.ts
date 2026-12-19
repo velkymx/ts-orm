@@ -269,7 +269,7 @@ export async function load<ST extends string, SF extends Fields, TT extends stri
       const keys = keySet(rows, rel.localKey as string);
       if (keys.length > 0) {
         const children = await batchedIn(keys, async (chunk) =>
-          rowsOf(await scoped(driver, target, opts).whereIn(rel.foreignKey as string, chunk).get(), 'load'),
+          rowsOf(await scoped(driver, target, opts).whereIn(rel.foreignKey as string, chunk as never).get(), 'load'),
         );
         const grouped = new Map<BindValue, Record<string, unknown>[]>();
         for (const key of keys) {
@@ -289,7 +289,7 @@ export async function load<ST extends string, SF extends Fields, TT extends stri
       const keys = keySet(rows, rel.foreignKey as string);
       if (keys.length > 0) {
         const owners = await batchedIn(keys, async (chunk) =>
-          rowsOf(await scoped(driver, rel.target, opts).whereIn(rel.ownerKey, chunk).get(), 'load'),
+          rowsOf(await scoped(driver, rel.target, opts).whereIn(rel.ownerKey, chunk as never).get(), 'load'),
         );
         for (const owner of owners) {
           const key = (owner as Record<string, unknown>)[rel.ownerKey as string] as BindValue;
@@ -307,13 +307,13 @@ export async function load<ST extends string, SF extends Fields, TT extends stri
       const keys = keySet(rows, rel.localKey as string);
       if (keys.length > 0) {
         const links = await batchedIn(keys, async (chunk) =>
-          rowsOf(await query(driver, rel.pivot).whereIn(rel.foreignKey, chunk).get(), 'load pivot'),
+          rowsOf(await query(driver, rel.pivot).whereIn(rel.foreignKey, chunk as never).get(), 'load pivot'),
         );
         const targetKeys = [
           ...new Set(links.map((l) => (l as Record<string, unknown>)[rel.relatedKey as string] as BindValue)),
         ];
         const targets = await batchedIn(targetKeys, async (chunk) =>
-          rowsOf(await scoped(driver, rel.target, opts).whereIn(rel.relatedLocalKey, chunk).get(), 'load targets'),
+          rowsOf(await scoped(driver, rel.target, opts).whereIn(rel.relatedLocalKey, chunk as never).get(), 'load targets'),
         );
         const byTarget = new Map<BindValue, RowOf<TF>>();
         for (const target of targets) {
@@ -339,8 +339,8 @@ export async function load<ST extends string, SF extends Fields, TT extends stri
         const children = await batchedIn(keys, async (chunk) =>
           rowsOf(
             await scoped(driver, rel.target, opts)
-              .where(rel.typeColumn, rel.typeValue)
-              .whereIn(rel.idColumn, chunk)
+              .where(rel.typeColumn, rel.typeValue as never)
+              .whereIn(rel.idColumn, chunk as never)
               .get(),
             'load',
           ),
@@ -372,13 +372,13 @@ export async function loadOne<ST extends string, SF extends Fields, TT extends s
     return null;
   }
   if (rel.kind === 'hasOne') {
-    const result = await scoped(driver, rel.target, opts).where(rel.foreignKey, value).first();
+    const result = await scoped(driver, rel.target, opts).where(rel.foreignKey, value as never).first();
     if (!result.success) {
       throw new Error(`loadOne failed: ${result.errors.join(', ')}`);
     }
     return result.data;
   }
-  const result = await scoped(driver, rel.target, opts).where(rel.ownerKey, value).first();
+  const result = await scoped(driver, rel.target, opts).where(rel.ownerKey, value as never).first();
   if (!result.success) {
     throw new Error(`loadOne failed: ${result.errors.join(', ')}`);
   }
@@ -421,7 +421,7 @@ export async function deleteRelated<
   switch (rel.kind) {
     case 'hasOne':
     case 'hasMany': {
-      const result = await query(driver, rel.target).whereIn(rel.foreignKey, [...parentIds]).delete();
+      const result = await query(driver, rel.target).whereIn(rel.foreignKey, [...parentIds] as never).delete();
       if (!result.success) {
         throw new Error(`deleteRelated failed: ${result.errors.join(', ')}`);
       }
@@ -429,8 +429,8 @@ export async function deleteRelated<
     }
     case 'morphMany': {
       const result = await query(driver, rel.target)
-        .where(rel.typeColumn, rel.typeValue)
-        .whereIn(rel.idColumn, [...parentIds])
+        .where(rel.typeColumn, rel.typeValue as never)
+        .whereIn(rel.idColumn, [...parentIds] as never)
         .delete();
       if (!result.success) {
         throw new Error(`deleteRelated failed: ${result.errors.join(', ')}`);
@@ -438,7 +438,7 @@ export async function deleteRelated<
       return result.data.affectedRows;
     }
     case 'belongsToMany': {
-      const result = await query(driver, rel.pivot).whereIn(rel.foreignKey, [...parentIds]).delete();
+      const result = await query(driver, rel.pivot).whereIn(rel.foreignKey, [...parentIds] as never).delete();
       if (!result.success) {
         throw new Error(`deleteRelated failed: ${result.errors.join(', ')}`);
       }
@@ -484,7 +484,7 @@ async function softDeleteRelated<ST extends string, SF extends Fields, TT extend
       return (await driver.execute(sql, params)).affectedRows;
     }
     case 'belongsToMany': {
-      const result = await query(driver, rel.pivot).whereIn(rel.foreignKey, ids).delete();
+      const result = await query(driver, rel.pivot).whereIn(rel.foreignKey, ids as never).delete();
       if (!result.success) {
         throw new Error(`deleteRelated failed: ${result.errors.join(', ')}`);
       }
