@@ -145,6 +145,20 @@ export interface JoinSpec {
   readonly on: readonly [string, string];
 }
 
+/** Validate the runtime join kind before inserting SQL grammar. */
+function renderJoinType(value: unknown): string {
+  switch (value ?? 'inner') {
+    case 'inner':
+      return 'INNER';
+    case 'left':
+      return 'LEFT';
+    case 'right':
+      return 'RIGHT';
+    default:
+      throw new Error('unsupported join type');
+  }
+}
+
 /** Build a SELECT with joins, main-table-qualified conditions, and order/limit. */
 export function buildSelectWith<Table extends string, F extends Fields>(
   dialect: Dialect,
@@ -157,7 +171,7 @@ export function buildSelectWith<Table extends string, F extends Fields>(
 
   const joinClause = joins
     .map((join) => {
-      const type = (join.type ?? 'inner').toUpperCase();
+      const type = renderJoinType(join.type);
       const joinTable = safeIdentifier(join.table, dialect, 'join table name');
       const left = safeQualified(join.on[0], dialect, 'join condition');
       const right = safeQualified(join.on[1], dialect, 'join condition');

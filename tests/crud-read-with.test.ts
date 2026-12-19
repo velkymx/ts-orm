@@ -47,6 +47,16 @@ describe('buildSelectWith', () => {
     ).toThrow();
   });
 
+  it('rejects an unsupported runtime join type', () => {
+    const hostileJoin = {
+      type: 'left JOIN users; DROP TABLE users; --',
+      table: 'posts',
+      on: ['users.id', 'posts.user_id'],
+    } as unknown as Parameters<typeof buildSelectWith>[2][number];
+
+    expect(() => buildSelectWith(mysql, User, [hostileJoin], {}, {})).toThrow(/join type/i);
+  });
+
   it('rejects conditions on unknown columns naming the column and table', () => {
     expect(() =>
       buildSelectWith(
