@@ -42,7 +42,10 @@ what the package exports and promises to keep stable, see the
   they silently win module resolution.
 - Introspection reads, never owns. `generateStructFromTable` maps a
   live MySQL table to struct fields over the shared driver (no private
-  pool), with `tinyint(1)` alone meaning boolean. The CLI `struct`
+  pool), with `tinyint(1)` alone meaning boolean. `BIGINT` maps to the
+  exact string-backed `bigint` field type. MySQL integer display widths
+  remain in `length`, and unsigned columns include `unsigned: true` in
+  the generated field JSON. The CLI `struct`
   command prints that mapping as JSON; shaping it into `defineStruct`
   stays a caller decision.
 

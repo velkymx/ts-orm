@@ -24,6 +24,31 @@ describe('mapColumnToField (issue 42)', () => {
     });
   });
 
+  it('preserves integer widths and unsigned metadata while mapping bigint exactly', () => {
+    expect(mapColumnToField(col({ Field: 'count', Type: 'int(10) unsigned', Extra: '' }))).toMatchObject({
+      type: 'number',
+      length: 10,
+      unsigned: true,
+    });
+    expect(mapColumnToField(col({ Field: 'small', Type: 'smallint(5)', Extra: '' }))).toMatchObject({
+      type: 'number',
+      length: 5,
+    });
+    expect(mapColumnToField(col({ Field: 'medium', Type: 'mediumint(8) unsigned', Extra: '' }))).toMatchObject({
+      type: 'number',
+      length: 8,
+      unsigned: true,
+    });
+    const signed = mapColumnToField(col({ Field: 'signed_id', Type: 'bigint(20)', Extra: '' }));
+    expect(signed).toMatchObject({ type: 'bigint', length: 20 });
+    expect(signed).not.toHaveProperty('unsigned');
+    expect(mapColumnToField(col({ Field: 'large_count', Type: 'bigint(20) unsigned', Extra: '' }))).toMatchObject({
+      type: 'bigint',
+      length: 20,
+      unsigned: true,
+    });
+  });
+
   it('maps tinyint(1) to boolean but wider tinyints to number', () => {
     expect(mapColumnToField(col({ Field: 'flag', Type: 'tinyint(1)', Extra: '' })).type).toBe('boolean');
     expect(mapColumnToField(col({ Field: 'small', Type: 'tinyint(2)', Extra: '' })).type).toBe('number');
@@ -91,6 +116,9 @@ describe.runIf(LIVE)('generateStructFromTable live (issue 42)', () => {
         '`id` INT AUTO_INCREMENT PRIMARY KEY, ' +
         '`flag` TINYINT(1) NOT NULL, ' +
         '`small` TINYINT(2) NULL, ' +
+        '`signed_big` BIGINT NOT NULL, ' +
+        '`unsigned_big` BIGINT UNSIGNED NOT NULL, ' +
+        '`unsigned_count` INT(10) UNSIGNED NOT NULL, ' +
         '`user_id` CHAR(36) NOT NULL, ' +
         "`role` ENUM('a','b') NOT NULL, " +
         '`meta` JSON NULL, ' +
@@ -103,6 +131,9 @@ describe.runIf(LIVE)('generateStructFromTable live (issue 42)', () => {
     expect(byName['id']).toMatchObject({ type: 'number', default: 'auto_increment' });
     expect(byName['flag']).toMatchObject({ type: 'boolean' });
     expect(byName['small']).toMatchObject({ type: 'number', required: false });
+    expect(byName['signed_big']).toMatchObject({ type: 'bigint', required: true });
+    expect(byName['unsigned_big']).toMatchObject({ type: 'bigint', unsigned: true });
+    expect(byName['unsigned_count']).toMatchObject({ type: 'number', length: 10, unsigned: true });
     expect(byName['user_id']).toMatchObject({ type: 'uuid' });
     expect(byName['role']).toMatchObject({ type: 'enum', enum: ['a', 'b'] });
     expect(byName['meta']).toMatchObject({ type: 'string' });

@@ -156,6 +156,7 @@ Compile a single statement without running it. The builder and CRUD layer call t
 
 - `mapColumnToField`, `generateStructFromTable` read a live table back into struct fields.
 - Types: `ShowColumnRow`, `IntrospectedField`.
+- MySQL integer display widths are returned as `length`; unsigned integer columns include `unsigned: true`. `BIGINT` fields use `bigint`, whose inferred TypeScript value is an exact digit string.
 
 ### CLI
 

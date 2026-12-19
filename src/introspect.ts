@@ -2,7 +2,8 @@
  * Schema introspection (MySQL). Reads a live table through the shared
  * driver and maps each column to a struct field, matching the legacy
  * mapping shape with two fixes: tinyint maps to boolean only for
- * tinyint(1) (wider widths stay numbers), and no private pool is opened.
+ * tinyint(1), and BIGINT maps to exact string-backed bigint. Unsigned
+ * integer metadata and display widths are retained in the field output.
  * Output rows carry their column name; fold them into `defineStruct`
  * (dropping null lengths) to declare the model.
  */
@@ -27,12 +28,16 @@ export interface IntrospectedField {
   readonly required: boolean;
   readonly length: number | null;
   readonly default: string | null;
+  /** Present for unsigned MySQL integer columns; omitted for signed columns. */
+  readonly unsigned?: true;
   readonly enum?: readonly string[];
 }
 
 const TYPE_MAP: Record<string, FieldType> = {
+  smallint: 'number',
+  mediumint: 'number',
   int: 'number',
-  bigint: 'number',
+  bigint: 'bigint',
   varchar: 'string',
   char: 'string',
   text: 'string',
@@ -144,6 +149,7 @@ export function mapColumnToField(row: ShowColumnRow): IntrospectedField {
     required: row.Null === 'NO',
     length,
     default: resolveDefault(row, auto),
+    ...(/(?:^|\s)unsigned(?:\s|$)/.test(rawType) ? { unsigned: true as const } : {}),
     ...(type === 'enum' ? { enum: enumValues(rawType) } : {}),
   };
 }
