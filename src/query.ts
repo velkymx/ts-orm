@@ -382,8 +382,9 @@ export class QueryBuilder<Table extends string, F extends Fields, S extends keyo
    * Mutates like every other chain method; narrowing follows the type.
    */
   select<S2 extends keyof F & string>(...columns: S2[]): QueryBuilder<Table, F, S2> {
-    this.selected = [...columns] as string[];
-    return this as unknown as QueryBuilder<Table, F, S2>;
+    const copy = this.clone();
+    copy.selected = [...columns] as string[];
+    return copy as unknown as QueryBuilder<Table, F, S2>;
   }
 
   /** Add ORDER BY, direction defaults to ascending. */

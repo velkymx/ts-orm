@@ -10,6 +10,16 @@ const User = defineStruct('users', {
 });
 
 describe('select narrowing (issue 103)', () => {
+  it('does not mutate aliases retaining the full row type', async () => {
+    const driver = createSqliteDriver({ filename: ':memory:' });
+    const broad = query(driver, User);
+    const narrow = broad.select('name');
+
+    expect(narrow.toSQL().sql).toBe('SELECT "name" FROM "users"');
+    expect(broad.toSQL().sql).toBe('SELECT * FROM "users"');
+    await driver.close();
+  });
+
   it('returns only selected columns at runtime', async () => {
     const driver = createSqliteDriver({ filename: ':memory:' });
     await driver.execute(
