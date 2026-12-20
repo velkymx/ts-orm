@@ -1,6 +1,6 @@
 {
   "name": "@velkymx/ts-orm",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "A lightweight, type-safe TypeScript ORM for MySQL, PostgreSQL, SQLite, and SQL Server",
   "type": "module",
   "repository": {
